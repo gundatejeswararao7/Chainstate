@@ -32,14 +32,20 @@ export default function App() {
   const [infraDesc, setInfraDesc] = useState('2 EC2 instances, PostgreSQL RDS, load balancer, auto scaling');
   const [deployPlan, setDeployPlan] = useState(null);
   const [auditVerify, setAuditVerify] = useState(null);
+  const [automl, setAutoml] = useState(null);
+  const [activeTab, setActiveTab] = useState('supervised');
+  const [datasetRepo, setDatasetRepo] = useState('swisskyrepo/PayloadsAllTheThings');
+  const [training, setTraining] = useState(false);
 
   const loadData = async () => {
     try {
-      const [sRes, pRes] = await Promise.all([
+      const [sRes, pRes, aRes] = await Promise.all([
         fetch('/api/integrations/status'),
         fetch('/api/projects'),
+        fetch('/api/waf/summary'),
       ]);
       if (sRes.ok) setStatus(await sRes.json());
+      if (aRes.ok) setAutoml(await aRes.json());
       if (pRes.ok) {
         const data = await pRes.json();
         setScans(data.scans || []);
@@ -147,6 +153,20 @@ export default function App() {
     if (res.ok) setAuditVerify(await res.json());
   };
 
+  const retrainFromPayloadsRepo = async () => {
+    setTraining(true);
+    try {
+      await fetch('/api/waf/train', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clone_if_missing: true, max_per_category: 1200, repo_full_name: datasetRepo }),
+      });
+      await loadData();
+    } finally {
+      setTraining(false);
+    }
+  };
+
   const approveDeploy = async (approved) => {
     if (!deployPlan) return;
     const res = await fetch('/api/deploy/approve', {
@@ -161,6 +181,20 @@ export default function App() {
     await fetch('/api/audit/anchor-merkle', { method: 'POST' });
     const res = await fetch('/api/audit/verify');
     if (res.ok) setAuditVerify(await res.json());
+  };
+
+  const retrainFromPayloadsRepo = async () => {
+    setTraining(true);
+    try {
+      await fetch('/api/waf/train', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clone_if_missing: true, max_per_category: 1200, repo_full_name: datasetRepo }),
+      });
+      await loadData();
+    } finally {
+      setTraining(false);
+    }
   };
 
   return (
@@ -203,6 +237,91 @@ export default function App() {
               </div>
             </div>
           </div>
+        )}
+      </section>
+
+      <section style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>AutoML Model Comparison &amp; Graphs (PayloadsAllTheThings)</h2>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
+          <input
+            value={datasetRepo}
+            onChange={(e) => setDatasetRepo(e.target.value)}
+            placeholder="owner/PayloadsAllTheThings"
+            style={{ ...inputStyle, flex: 1, minWidth: 240 }}
+          />
+          <button onClick={retrainFromPayloadsRepo} disabled={training} style={{ background: '#2563eb', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
+            {training ? 'Training All Models...' : 'Sync Repo & Retrain AutoML'}
+          </button>
+          <span style={{ fontSize: 12, color: '#94a3b8' }}>
+            Webhook URL: <code>/api/webhooks/github/dataset</code>
+          </span>
+        </div>
+
+        {automl ? (
+          <>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+              {[
+                { key: 'supervised', label: `Supervised (Best: ${automl.winner_supervised})`, list: automl.supervised_results },
+                { key: 'unsupervised', label: `Unsupervised (Best: ${automl.winner_unsupervised})`, list: automl.unsupervised_results },
+                { key: 'semi_supervised', label: `Semi-Supervised (Best: ${automl.winner_semi_supervised})`, list: automl.semi_supervised_results },
+              ].map((t) => (
+                <button
+                  key={t.key}
+                  onClick={() => setActiveTab(t.key)}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 6,
+                    border: '1px solid #334155',
+                    cursor: 'pointer',
+                    background: activeTab === t.key ? '#2563eb' : '#0f172a',
+                    color: '#fff',
+                    fontWeight: 600,
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {(() => {
+              const rows =
+                activeTab === 'supervised'
+                  ? automl.supervised_results
+                  : activeTab === 'unsupervised'
+                  ? automl.unsupervised_results
+                  : automl.semi_supervised_results || [];
+              return (
+                <div>
+                  <div style={{ background: '#0f172a', padding: 14, borderRadius: 8, marginBottom: 14 }}>
+                    <div style={{ fontSize: 13, color: '#94a3b8', marginBottom: 10 }}>
+                      Weighted Score Graph (0.35 Recall + 0.25 F1 + 0.15 Precision + 0.15 (1-FPR) + 0.10 Latency) — {automl.dataset_rows} rows
+                    </div>
+                    {rows.map((r) => (
+                      <div key={r.name} style={{ marginBottom: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 3 }}>
+                          <span>
+                            <strong>{r.name}</strong> {r.verdict === 'Selected' ? '⭐ BEST' : `(${r.verdict})`}
+                          </span>
+                          <span>Score: {r.final_score} | Recall: {r.recall} | FPR: {r.fpr}</span>
+                        </div>
+                        <div style={{ background: '#1e293b', height: 12, borderRadius: 6, overflow: 'hidden' }}>
+                          <div
+                            style={{
+                              width: `${Math.round((r.final_score || 0) * 100)}%`,
+                              height: '100%',
+                              background: r.verdict === 'Selected' ? '#22c55e' : r.verdict === 'Runner-up' ? '#3b82f6' : '#64748b',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </>
+        ) : (
+          <p style={{ color: '#94a3b8' }}>No AutoML summary loaded yet. Click "Sync Repo &amp; Retrain AutoML".</p>
         )}
       </section>
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -164,7 +165,7 @@ class AutoMLEngine:
             bundle_path,
         )
 
-        return {
+        summary = {
             "learning_mode": mode,
             "dataset_rows": len(df),
             "attack_rows": int((y == 1).sum()),
@@ -179,6 +180,10 @@ class AutoMLEngine:
             "winner_roc": sup_extras[winner_sup_name]["roc"],
             "bundle_path": str(bundle_path),
         }
+        (models_dir / "waf_automl_summary.json").write_text(
+            json.dumps(summary, indent=2), encoding="utf-8"
+        )
+        return summary
 
     def _run_supervised_pool(
         self,

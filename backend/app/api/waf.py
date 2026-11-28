@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -26,6 +27,7 @@ class InspectRequest(BaseModel):
 class TrainRequest(BaseModel):
     clone_if_missing: bool = True
     max_per_category: int = 1200
+    repo_full_name: str | None = None
 
 
 @router.post("/inspect")
@@ -60,9 +62,19 @@ def train_waf_models(req: TrainRequest) -> dict[str, Any]:
         "status": "trained",
         "winner_supervised": summary["winner_supervised"],
         "winner_unsupervised": summary["winner_unsupervised"],
+        "winner_semi_supervised": summary["winner_semi_supervised"],
         "dataset_rows": summary["dataset_rows"],
         "report_path": str(report_html),
     }
+
+
+@router.get("/summary")
+def get_automl_summary() -> dict[str, Any]:
+    """Return the latest AutoML comparison summary JSON for dynamic frontend graphs."""
+    summary_path = settings.models_dir / "waf_automl_summary.json"
+    if not summary_path.exists():
+        raise HTTPException(status_code=404, detail="AutoML summary not generated yet.")
+    return json.loads(summary_path.read_text(encoding="utf-8"))
 
 
 @router.get("/report", response_class=HTMLResponse)
