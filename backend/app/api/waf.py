@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from backend.app.core.config import settings
+from backend.app.services.supabase_storage import download_bytes
 from backend.app.services.waf_engine import WAFEngine
 from ml.automl.all_models_report import build_all_models_report
 from ml.automl.engine import AutoMLEngine
@@ -72,7 +73,10 @@ def train_waf_models(req: TrainRequest) -> dict[str, Any]:
 
 @router.get("/summary")
 def get_automl_summary() -> dict[str, Any]:
-    """Return the latest AutoML comparison summary JSON for dynamic frontend graphs."""
+    """Return the latest AutoML comparison summary JSON from Supabase Cloud or local fallback."""
+    cloud_raw = download_bytes("waf_automl_summary.json")
+    if cloud_raw:
+        return json.loads(cloud_raw.decode("utf-8"))
     summary_path = settings.models_dir / "waf_automl_summary.json"
     if not summary_path.exists():
         raise HTTPException(status_code=404, detail="AutoML summary not generated yet.")
@@ -81,7 +85,10 @@ def get_automl_summary() -> dict[str, Any]:
 
 @router.get("/history")
 def get_training_history() -> dict[str, Any]:
-    """Return all trained dataset repositories and their AutoML comparison results."""
+    """Return all trained dataset repositories from Supabase Cloud or local fallback."""
+    cloud_raw = download_bytes("training_history.json")
+    if cloud_raw:
+        return {"runs": json.loads(cloud_raw.decode("utf-8"))}
     history_path = settings.models_dir / "training_history.json"
     if history_path.exists():
         return {"runs": json.loads(history_path.read_text(encoding="utf-8"))}

@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 
 from backend.app.core.config import settings
+from backend.app.services.supabase_storage import download_bytes, is_supabase_storage_configured
 
 
 async def check_github_status() -> dict[str, Any]:
@@ -87,10 +88,12 @@ def check_aws_status() -> dict[str, Any]:
 
 
 async def get_all_integrations_status() -> dict[str, Any]:
+    local_ready = (settings.models_dir / "waf_model_bundle.joblib").exists()
+    cloud_ready = is_supabase_storage_configured() and download_bytes("waf_automl_summary.json") is not None
     return {
         "github": await check_github_status(),
         "supabase": await check_supabase_status(),
         "gemini": await check_gemini_status(),
         "aws": check_aws_status(),
-        "waf_model_ready": (settings.models_dir / "waf_model_bundle.joblib").exists(),
+        "waf_model_ready": local_ready or cloud_ready,
     }

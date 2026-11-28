@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -10,6 +11,7 @@ import joblib
 import numpy as np
 
 from backend.app.core.config import settings
+from backend.app.services.supabase_storage import download_bytes, is_supabase_storage_configured
 
 
 @dataclass
@@ -35,11 +37,16 @@ class WAFEngine:
         self.reload()
 
     def reload(self) -> bool:
-        if not self.bundle_path.exists():
-            self._bundle = None
-            return False
-        self._bundle = joblib.load(self.bundle_path)
-        return True
+        if self.bundle_path.exists():
+            self._bundle = joblib.load(self.bundle_path)
+            return True
+        if is_supabase_storage_configured():
+            raw = download_bytes("waf_model_bundle.joblib")
+            if raw:
+                self._bundle = joblib.load(io.BytesIO(raw))
+                return True
+        self._bundle = None
+        return False
 
     @property
     def is_ready(self) -> bool:

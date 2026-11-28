@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import time
@@ -9,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
+
+from backend.app.services.supabase_storage import is_supabase_storage_configured, upload_bytes
 
 import joblib
 import numpy as np
@@ -186,22 +189,32 @@ class AutoMLEngine:
 
         print(f"[AutoML] Best Model Selected: {winner_name} (Score={active_results[0].final_score})")
 
-        models_dir.mkdir(parents=True, exist_ok=True)
-        bundle_path = models_dir / "waf_model_bundle.joblib"
-        joblib.dump(
-            {
-                "featurizer": featurizer,
-                "scaler": scaler,
-                "learning_mode": chosen_type,
-                "supervised_name": winner_name if chosen_type == "supervised" else "N/A",
-                "supervised_model": winner_model if chosen_type == "supervised" else None,
-                "unsupervised_name": winner_name if chosen_type == "unsupervised" else "N/A",
-                "unsupervised_model": winner_model if chosen_type == "unsupervised" else None,
-                "active_model_name": winner_name,
-                "active_model": winner_model,
-            },
-            bundle_path,
-        )
+        bundle_obj = {
+            "featurizer": featurizer,
+            "scaler": scaler,
+            "learning_mode": chosen_type,
+            "supervised_name": winner_name if chosen_type == "supervised" else "N/A",
+            "supervised_model": winner_model if chosen_type == "supervised" else None,
+            "unsupervised_name": winner_name if chosen_type == "unsupervised" else "N/A",
+            "unsupervised_model": winner_model if chosen_type == "unsupervised" else None,
+            "active_model_name": winner_name,
+            "active_model": winner_model,
+        }
+
+        use_cloud = is_supabase_storage_configured() and models_dir.name == "models"
+        if use_cloud:
+            buf = io.BytesIO()
+            joblib.dump(bundle_obj, buf)
+            raw_bundle = buf.getvalue()
+            safe_repo = source_repo.replace("/", "__")
+            bundle_uri = upload_bytes("waf_model_bundle.joblib", raw_bundle)
+            upload_bytes(f"bundles/{safe_repo}.joblib", raw_bundle)
+            print(f"[Supabase Storage] Uploaded model to {bundle_uri} (cloud-only, not stored locally)")
+        else:
+            models_dir.mkdir(parents=True, exist_ok=True)
+            local_bundle = models_dir / "waf_model_bundle.joblib"
+            joblib.dump(bundle_obj, local_bundle)
+            bundle_uri = str(local_bundle)
 
         summary = {
             "learning_mode": chosen_type,
@@ -223,24 +236,38 @@ class AutoMLEngine:
             "winner_semi_supervised": winner_name if chosen_type == "semi_supervised" else "Not Used",
             "winner_confusion_matrix": winner_cm,
             "winner_roc": winner_roc,
-            "bundle_path": str(bundle_path),
+            "bundle_path": bundle_uri,
         }
-        (models_dir / "waf_automl_summary.json").write_text(
-            json.dumps(summary, indent=2), encoding="utf-8"
-        )
-        history_path = models_dir / "training_history.json"
-        try:
-            history: list[dict[str, Any]] = (
-                json.loads(history_path.read_text(encoding="utf-8"))
-                if history_path.exists()
-                else []
+
+        if use_cloud:
+            from backend.app.services.supabase_storage import download_bytes
+
+            upload_bytes("waf_automl_summary.json", json.dumps(summary, indent=2).encode("utf-8"), "application/json")
+            prev_raw = download_bytes("training_history.json")
+            try:
+                history: list[dict[str, Any]] = json.loads(prev_raw.decode("utf-8")) if prev_raw else []
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                history = []
+            history = [h for h in history if h.get("source_repo") != source_repo]
+            history.insert(0, summary)
+            upload_bytes("training_history.json", json.dumps(history, indent=2).encode("utf-8"), "application/json")
+            self._save_to_supabase(summary)
+        else:
+            (models_dir / "waf_automl_summary.json").write_text(
+                json.dumps(summary, indent=2), encoding="utf-8"
             )
-        except (OSError, json.JSONDecodeError):
-            history = []
-        history = [h for h in history if h.get("source_repo") != source_repo]
-        history.insert(0, summary)
-        history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
-        self._save_to_supabase(summary)
+            history_path = models_dir / "training_history.json"
+            try:
+                history = (
+                    json.loads(history_path.read_text(encoding="utf-8"))
+                    if history_path.exists()
+                    else []
+                )
+            except (OSError, json.JSONDecodeError):
+                history = []
+            history = [h for h in history if h.get("source_repo") != source_repo]
+            history.insert(0, summary)
+            history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
         return summary
 
     def _save_to_supabase(self, summary: dict[str, Any]) -> None:
