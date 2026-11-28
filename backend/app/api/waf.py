@@ -12,6 +12,7 @@ from backend.app.services.waf_engine import WAFEngine
 from ml.automl.all_models_report import build_all_models_report
 from ml.automl.engine import AutoMLEngine
 from ml.automl.report import generate_justification_report
+from ml.datasets.github_stream_loader import stream_github_dataset
 from ml.datasets.payloads_loader import build_waf_dataset
 
 router = APIRouter(prefix="/api/waf", tags=["waf"])
@@ -76,6 +77,32 @@ def get_automl_summary() -> dict[str, Any]:
     if not summary_path.exists():
         raise HTTPException(status_code=404, detail="AutoML summary not generated yet.")
     return json.loads(summary_path.read_text(encoding="utf-8"))
+
+
+class StreamTrainRequest(BaseModel):
+    repo_full_name: str = "wiz-sec/open-cvdb"
+    branch: str = "main"
+
+
+@router.post("/train-stream")
+async def train_from_github_stream(req: StreamTrainRequest) -> dict[str, Any]:
+    """Stream dataset files via GitHub API in memory (no git clone) and train AutoML models."""
+    try:
+        df = await stream_github_dataset(req.repo_full_name, branch=req.branch)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to stream {req.repo_full_name}: {exc}") from exc
+
+    summary = AutoMLEngine().train_and_select(df, settings.models_dir)
+    generate_justification_report(summary, settings.reports_dir / "waf_model_justification.html")
+    build_all_models_report(settings.models_dir, settings.reports_dir)
+    waf_engine.reload()
+    return {
+        "status": "trained_from_stream",
+        "repo": req.repo_full_name,
+        "dataset_rows": summary["dataset_rows"],
+        "winner_supervised": summary["winner_supervised"],
+        "winner_unsupervised": summary["winner_unsupervised"],
+    }
 
 
 @router.get("/report", response_class=HTMLResponse)

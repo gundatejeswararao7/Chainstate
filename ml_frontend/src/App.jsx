@@ -33,10 +33,10 @@ export default function App() {
   const retrainFromRepo = async () => {
     setTraining(true);
     try {
-      await fetch('/api/waf/train', {
+      await fetch('/api/waf/train-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clone_if_missing: true, max_per_category: 1200, repo_full_name: datasetRepo }),
+        body: JSON.stringify({ repo_full_name: datasetRepo.trim() }),
       });
       await loadData();
     } finally {
