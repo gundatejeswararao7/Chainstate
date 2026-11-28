@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     aws_region: str = "us-east-1"
     aws_external_id: str = ""
 
+    # Gemini AI
+    gemini_api_key: str = ""
+
     # Queue
     redis_url: str = "redis://localhost:6379/0"
 
