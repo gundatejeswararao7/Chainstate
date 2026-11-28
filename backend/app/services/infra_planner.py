@@ -124,29 +124,136 @@ async def generate_infra_plan(
     return plan
 
 
+def _get_aws_caller_context(region: str) -> dict[str, str]:
+    """Fetch current AWS Account ID and IAM User/Role ARN via STS if configured."""
+    try:
+        import boto3  # type: ignore
+
+        kwargs: dict[str, Any] = {"region_name": region}
+        if settings.aws_access_key_id and settings.aws_secret_access_key:
+            kwargs["aws_access_key_id"] = settings.aws_access_key_id
+            kwargs["aws_secret_access_key"] = settings.aws_secret_access_key
+        ident = boto3.client("sts", **kwargs).get_caller_identity()
+        return {
+            "account_id": ident.get("Account", "unknown"),
+            "caller_arn": ident.get("Arn", "unknown"),
+        }
+    except Exception:
+        return {"account_id": "set-via-sts", "caller_arn": "set-via-sts"}
+
+
 def export_plan_to_terraform(plan: dict[str, Any]) -> str:
-    """Export an approved ChainState infrastructure plan as Terraform HCL."""
-    region = plan.get("region", "us-east-1")
+    """Export a complete, production-ready Terraform HCL configuration."""
+    region = plan.get("region", "ap-south-2")
     is_update = plan.get("mode") == "update_existing_cloud"
     existing_id = plan.get("existing_resource_id", "vpc-existing")
-    lines = [f'provider "aws" {{\n  region = "{region}"\n}}\n']
+    caller = _get_aws_caller_context(region)
+
+    ec2_res = next((r for r in plan.get("resources", []) if r["type"] == "aws_instance"), None)
+    desired_ec2 = int(ec2_res.get("count", 2)) if ec2_res else 2
+    min_ec2 = max(1, desired_ec2)
+    max_ec2 = max(min_ec2 + 2, 4)
+    instance_type = ec2_res.get("instance_type", "t3.small") if ec2_res else "t3.small"
+
+    vpc_ref = "data.aws_vpc.existing_vpc.id" if is_update else "aws_vpc.chainstate_vpc.id"
+
+    lines = [
+        f'# ChainState Generated Terraform ({plan.get("mode", "new")})',
+        f'# Target AWS Account: {caller["account_id"]}',
+        f'# Target IAM User/Role: {caller["caller_arn"]}',
+        f'# EC2 Auto Scaling: min_size={min_ec2}, desired={desired_ec2}, max_size={max_ec2}\n',
+        'terraform {\n  required_version = ">= 1.5.0"\n  required_providers {\n    aws = { source = "hashicorp/aws", version = "~> 5.0" }\n  }\n}\n',
+        f'provider "aws" {{\n  region = "{region}"\n}}\n',
+        'data "aws_caller_identity" "current" {}\n',
+    ]
+
     if is_update:
-        lines.append(
-            f'data "aws_vpc" "existing_vpc" {{\n  id = "{existing_id}"\n}}\n'
-        )
+        lines.append(f'data "aws_vpc" "existing_vpc" {{\n  id = "{existing_id}"\n}}\n')
     else:
         lines.append(
-            'resource "aws_vpc" "chainstate_vpc" {\n  cidr_block = "10.0.0.0/16"\n  tags = { managed_by = "chainstate" }\n}\n'
+            'resource "aws_vpc" "chainstate_vpc" {\n'
+            '  cidr_block           = "10.0.0.0/16"\n'
+            '  enable_dns_support   = true\n'
+            '  enable_dns_hostnames = true\n'
+            '  tags                 = { Name = "chainstate-vpc", managed_by = "chainstate" }\n'
+            '}\n'
         )
+        lines.append(
+            'resource "aws_subnet" "public_a" {\n'
+            f'  vpc_id                  = {vpc_ref}\n'
+            '  cidr_block              = "10.0.1.0/24"\n'
+            '  map_public_ip_on_launch = true\n'
+            '  tags                    = { Name = "chainstate-public-a", managed_by = "chainstate" }\n'
+            '}\n'
+        )
+
+    lines.append(
+        'resource "aws_iam_role" "chainstate_app_role" {\n'
+        '  name = "chainstate-ec2-app-role"\n'
+        '  assume_role_policy = jsonencode({\n'
+        '    Version = "2012-10-17"\n'
+        '    Statement = [{ Effect = "Allow", Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }]\n'
+        '  })\n'
+        '  tags = { managed_by = "chainstate" }\n'
+        '}\n'
+        'resource "aws_iam_instance_profile" "chainstate_profile" {\n'
+        '  name = "chainstate-ec2-profile"\n'
+        '  role = aws_iam_role.chainstate_app_role.name\n'
+        '}\n'
+    )
+
+    lines.append(
+        'resource "aws_security_group" "chainstate_app_sg" {\n'
+        '  name        = "chainstate-app-sg"\n'
+        f'  vpc_id      = {vpc_ref}\n'
+        '  ingress { from_port = 443, to_port = 443, protocol = "tcp", cidr_blocks = ["10.0.0.0/16"] }\n'
+        '  egress  { from_port = 0, to_port = 0, protocol = "-1", cidr_blocks = ["10.0.0.0/16"] }\n'
+        '  tags = { managed_by = "chainstate" }\n'
+        '}\n'
+    )
+
+    lines.append(
+        'resource "aws_launch_template" "chainstate_lt" {\n'
+        '  name_prefix   = "chainstate-app-"\n'
+        '  image_id      = "ami-0c02fb55956c7d316"\n'
+        f'  instance_type = "{instance_type}"\n'
+        '  iam_instance_profile { name = aws_iam_instance_profile.chainstate_profile.name }\n'
+        '  vpc_security_group_ids = [aws_security_group.chainstate_app_sg.id]\n'
+        '  metadata_options { http_tokens = "required" }\n'
+        '  tag_specifications {\n'
+        '    resource_type = "instance"\n'
+        '    tags          = { Name = "chainstate-app", managed_by = "chainstate" }\n'
+        '  }\n'
+        '}\n'
+        'resource "aws_autoscaling_group" "chainstate_asg" {\n'
+        '  name                = "chainstate-asg"\n'
+        f'  min_size            = {min_ec2}\n'
+        f'  desired_capacity    = {desired_ec2}\n'
+        f'  max_size            = {max_ec2}\n'
+        '  launch_template { id = aws_launch_template.chainstate_lt.id, version = "$Latest" }\n'
+        '  tag { key = "managed_by", value = "chainstate", propagate_at_launch = true }\n'
+        '}\n'
+        'resource "aws_autoscaling_policy" "cpu_target" {\n'
+        '  name                   = "chainstate-cpu-scaling"\n'
+        '  autoscaling_group_name = aws_autoscaling_group.chainstate_asg.name\n'
+        '  policy_type            = "TargetTrackingScaling"\n'
+        '  target_tracking_configuration {\n'
+        '    predefined_metric_specification { predefined_metric_type = "ASGAverageCPUUtilization" }\n'
+        '    target_value = 70.0\n'
+        '  }\n'
+        '}\n'
+    )
+
     for r in plan.get("resources", []):
-        if r["type"] == "aws_instance":
+        if r["type"] == "aws_lb":
             lines.append(
-                f'resource "aws_instance" "chainstate_app" {{\n'
-                f'  count         = {r.get("count", 1)}\n'
-                f'  ami           = "ami-0c02fb55956c7d316"\n'
-                f'  instance_type = "{r.get("instance_type", "t3.small")}"\n'
-                f'  tags          = {{ managed_by = "chainstate" }}\n'
-                f'}}\n'
+                'resource "aws_lb" "chainstate_alb" {\n'
+                '  name               = "chainstate-alb"\n'
+                '  internal           = false\n'
+                '  load_balancer_type = "application"\n'
+                '  security_groups    = [aws_security_group.chainstate_app_sg.id]\n'
+                '  tags               = { managed_by = "chainstate" }\n'
+                '}\n'
             )
         elif r["type"] == "aws_db_instance":
             lines.append(
@@ -155,8 +262,36 @@ def export_plan_to_terraform(plan: dict[str, Any]) -> str:
                 '  engine              = "postgres"\n'
                 '  instance_class      = "db.t3.micro"\n'
                 '  storage_encrypted   = true\n'
+                '  publicly_accessible = false\n'
                 '  skip_final_snapshot = true\n'
                 '  tags                = { managed_by = "chainstate" }\n'
                 '}\n'
             )
+        elif r["type"] == "aws_elasticache_cluster":
+            lines.append(
+                'resource "aws_elasticache_cluster" "chainstate_redis" {\n'
+                '  cluster_id      = "chainstate-redis"\n'
+                '  engine          = "redis"\n'
+                '  node_type       = "cache.t3.micro"\n'
+                '  num_cache_nodes = 1\n'
+                '  tags            = { managed_by = "chainstate" }\n'
+                '}\n'
+            )
+
+    lines.append(
+        'resource "aws_wafv2_web_acl" "chainstate_waf" {\n'
+        '  name  = "chainstate-waf"\n'
+        '  scope = "REGIONAL"\n'
+        '  default_action { allow {} }\n'
+        '  visibility_config {\n'
+        '    cloudwatch_metrics_enabled = true\n'
+        '    metric_name                = "chainstate-waf"\n'
+        '    sampled_requests_enabled   = true\n'
+        '  }\n'
+        '  tags = { managed_by = "chainstate" }\n'
+        '}\n'
+        'output "aws_account_id" { value = data.aws_caller_identity.current.account_id }\n'
+        'output "iam_caller_arn" { value = data.aws_caller_identity.current.arn }\n'
+        f'output "ec2_asg_range"  {{ value = "min={min_ec2}, desired={desired_ec2}, max={max_ec2}" }}\n'
+    )
     return "\n".join(lines)
