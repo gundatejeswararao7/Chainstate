@@ -216,6 +216,16 @@ class AutoMLEngine:
             joblib.dump(bundle_obj, local_bundle)
             bundle_uri = str(local_bundle)
 
+        sample_rows = [
+            {
+                "payload": str(row[text_col])[:140],
+                "label": int(row[label_col]),
+                "attack_type": str(row.get("attack_type", "unknown")),
+                "source": str(row.get("source", source_repo)),
+            }
+            for _, row in df.head(8).iterrows()
+        ]
+
         summary = {
             "learning_mode": chosen_type,
             "learning_reason": type_reason,
@@ -225,6 +235,7 @@ class AutoMLEngine:
             "dataset_rows": len(df),
             "attack_rows": int((y == 1).sum()),
             "benign_rows": int((y == 0).sum()),
+            "sample_rows": sample_rows,
             "winner_model": winner_name,
             "winner_score": active_results[0].final_score,
             "candidates": [asdict(r) for r in active_results],

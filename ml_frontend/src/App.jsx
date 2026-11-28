@@ -75,6 +75,7 @@ export default function App() {
   const [lookupMsg, setLookupMsg] = useState('');
   const [datasetRepo, setDatasetRepo] = useState('');
   const [training, setTraining] = useState(false);
+  const [polling, setPolling] = useState(false);
   const [trainMsg, setTrainMsg] = useState('');
   const [wafInput, setWafInput] = useState('');
   const [wafResult, setWafResult] = useState(null);
@@ -108,7 +109,7 @@ export default function App() {
       setTrainMsg('No repo added. Please enter a GitHub repo or URL.');
       return;
     }
-    setTrainMsg('');
+    setTrainMsg('Scanning... streaming dataset and training models...');
     setTraining(true);
     try {
       const res = await fetch('/api/waf/train-stream', {
@@ -118,7 +119,7 @@ export default function App() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Training failed');
-      setTrainMsg(`Trained via ${data.learning_mode.toUpperCase()} — Best Model: ${data.winner_model} (${data.dataset_rows} rows)`);
+      setTrainMsg(`Scanning done! Trained ${data.dataset_rows} rows via ${data.learning_mode.toUpperCase()} — Best Model: ${data.winner_model}`);
       await loadData();
     } catch (err) {
       setTrainMsg(err.message);
@@ -133,17 +134,23 @@ export default function App() {
       setTrainMsg('No repo added. Please enter a GitHub repo or URL.');
       return;
     }
-    setTrainMsg(`Checking ${target} for new human-authored commits...`);
-    const res = await fetch(`/api/webhooks/datasets/poll?repo=${encodeURIComponent(target)}`, {
-      method: 'POST',
-    });
-    if (res.ok) {
+    setPolling(true);
+    setTrainMsg(`Scanning... checking ${target} for new commits...`);
+    try {
+      const res = await fetch(`/api/webhooks/datasets/poll?repo=${encodeURIComponent(target)}`, {
+        method: 'POST',
+      });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Check failed');
       setTrainMsg(
         data.should_train
-          ? `New commit ${data.sha.slice(0, 7)} by ${data.author} — retraining in background!`
-          : `Up to date (${target} @ ${data.sha.slice(0, 7)} by ${data.author}).`
+          ? `Scanning done! New commit ${data.sha.slice(0, 7)} by ${data.author} — retraining in background!`
+          : `Scanning done! Up to date (${data.repo} @ ${data.sha.slice(0, 7)} by ${data.author}).`
       );
+    } catch (err) {
+      setTrainMsg(err.message);
+    } finally {
+      setPolling(false);
     }
   };
 
@@ -161,19 +168,22 @@ export default function App() {
     e.preventDefault();
     const q = lookupRepo.trim().toLowerCase();
     if (!q) {
-      setLookupMsg('Enter a repo or website name to check.');
+      setLookupMsg('No repo added. Please enter a repo or website name.');
       return;
     }
-    const idx = history.findIndex((r) => (r.source_repo || '').toLowerCase().includes(q));
-    if (idx >= 0) {
-      const r = history[idx];
-      setSelectedIdx(idx);
-      setLookupMsg(
-        `Found "${r.source_repo}": Trained on ${r.dataset_rows} rows (${r.attack_rows} attack / ${r.benign_rows} benign) · ${r.learning_mode?.toUpperCase()} · Best: ${r.winner_model} (Score ${r.winner_score})`
-      );
-    } else {
-      setLookupMsg(`"${lookupRepo.trim()}" has not been trained yet. Paste it above and click "Stream & Train Best Model".`);
-    }
+    setLookupMsg('Scanning...');
+    setTimeout(() => {
+      const idx = history.findIndex((r) => (r.source_repo || '').toLowerCase().includes(q));
+      if (idx >= 0) {
+        const r = history[idx];
+        setSelectedIdx(idx);
+        setLookupMsg(
+          `Scanning done! Found "${r.source_repo}": ${r.dataset_rows} rows scanned (${r.attack_rows} attack / ${r.benign_rows} benign) · ${r.learning_mode?.toUpperCase()} · Best: ${r.winner_model} (Score ${r.winner_score})`
+        );
+      } else {
+        setLookupMsg(`Scanning done! "${lookupRepo.trim()}" has not been trained yet.`);
+      }
+    }, 250);
   };
 
   const candidates = automl?.candidates || automl?.supervised_results || [];
@@ -232,10 +242,10 @@ export default function App() {
                   style={{ flex: 1, minWidth: 280 }}
                 />
                 <button type="submit" disabled={training} className="btn btn-primary">
-                  {training ? 'Streaming & Training...' : 'Stream & Train Best Model'}
+                  {training ? 'Scanning & Training...' : 'Stream & Train Best Model'}
                 </button>
-                <button type="button" onClick={pollUpstreamUpdates} className="btn btn-info">
-                  Check New Commits (No Webhook Needed)
+                <button type="button" onClick={pollUpstreamUpdates} disabled={polling} className="btn btn-info">
+                  {polling ? 'Scanning...' : 'Check New Commits (No Webhook Needed)'}
                 </button>
               </form>
               {trainMsg && <p style={{ marginTop: 10, color: '#4ade80', fontWeight: 600 }}>{trainMsg}</p>}
@@ -354,6 +364,42 @@ export default function App() {
                       </tbody>
                     </table>
                   </div>
+                </section>
+
+                <section className="glass-card">
+                  <h2 style={{ marginTop: 0 }}>
+                    Scanned Dataset Rows ({automl.dataset_rows} Total — {automl.attack_rows} Attack / {automl.benign_rows} Benign)
+                  </h2>
+                  {automl.sample_rows && automl.sample_rows.length > 0 ? (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                        <thead>
+                          <tr style={{ background: 'rgba(15,23,42,0.85)', textAlign: 'left' }}>
+                            <th style={{ padding: 10 }}>#</th>
+                            <th style={{ padding: 10 }}>Label</th>
+                            <th style={{ padding: 10 }}>Category</th>
+                            <th style={{ padding: 10 }}>Source</th>
+                            <th style={{ padding: 10 }}>Scanned Row Sample</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {automl.sample_rows.map((row, idx) => (
+                            <tr key={idx} style={{ borderTop: '1px solid rgba(148,163,184,0.12)' }}>
+                              <td style={{ padding: 10 }}>{idx + 1}</td>
+                              <td style={{ padding: 10, color: row.label === 1 ? '#f87171' : '#4ade80', fontWeight: 700 }}>
+                                {row.label === 1 ? 'Attack (1)' : 'Benign (0)'}
+                              </td>
+                              <td style={{ padding: 10 }}>{row.attack_type}</td>
+                              <td style={{ padding: 10 }}>{row.source}</td>
+                              <td style={{ padding: 10 }}><code>{row.payload}</code></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p style={{ color: '#94a3b8' }}>Re-run training to capture sample rows for this repository.</p>
+                  )}
                 </section>
               </>
             )}
