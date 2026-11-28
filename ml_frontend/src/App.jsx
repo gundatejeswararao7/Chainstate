@@ -127,6 +127,23 @@ export default function App() {
     }
   };
 
+  const pollUpstreamUpdates = async () => {
+    const target = datasetRepo.trim() || automl?.source_repo;
+    if (!target) return;
+    setTrainMsg(`Checking ${target} for new human-authored commits...`);
+    const res = await fetch(`/api/webhooks/datasets/poll?repo=${encodeURIComponent(target)}`, {
+      method: 'POST',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setTrainMsg(
+        data.should_train
+          ? `New commit ${data.sha.slice(0, 7)} by ${data.author} — retraining in background!`
+          : `Up to date (${target} @ ${data.sha.slice(0, 7)} by ${data.author}).`
+      );
+    }
+  };
+
   const inspectWaf = async () => {
     if (!wafInput.trim()) return;
     const res = await fetch('/api/waf/inspect', {
@@ -213,6 +230,9 @@ export default function App() {
                 />
                 <button type="submit" disabled={training} className="btn btn-primary">
                   {training ? 'Streaming & Training...' : 'Stream & Train Best Model'}
+                </button>
+                <button type="button" onClick={pollUpstreamUpdates} className="btn btn-info">
+                  Check New Commits (No Webhook Needed)
                 </button>
               </form>
               {trainMsg && <p style={{ marginTop: 10, color: '#4ade80', fontWeight: 600 }}>{trainMsg}</p>}

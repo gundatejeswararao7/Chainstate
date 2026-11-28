@@ -91,5 +91,5 @@ async def poll_upstream_dataset(
     target_repo = repo or settings.payloads_repo
     result = await check_and_mark_repo_update(target_repo)
     if result["should_train"]:
-        background_tasks.add_task(_run_payloads_sync_and_train)
+        background_tasks.add_task(_run_payloads_sync_and_train, target_repo)
     return result
