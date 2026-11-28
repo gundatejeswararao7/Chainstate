@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -204,6 +205,7 @@ class AutoMLEngine:
             "learning_reason": type_reason,
             "source_repo": source_repo,
             "extraction_method": extraction_method,
+            "trained_at": datetime.now(timezone.utc).isoformat(),
             "dataset_rows": len(df),
             "attack_rows": int((y == 1).sum()),
             "benign_rows": int((y == 0).sum()),

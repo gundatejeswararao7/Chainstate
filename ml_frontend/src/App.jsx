@@ -71,6 +71,8 @@ export default function App() {
   const [status, setStatus] = useState(null);
   const [history, setHistory] = useState([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [lookupRepo, setLookupRepo] = useState('');
+  const [lookupMsg, setLookupMsg] = useState('');
   const [datasetRepo, setDatasetRepo] = useState('');
   const [training, setTraining] = useState(false);
   const [trainMsg, setTrainMsg] = useState('');
@@ -133,6 +135,25 @@ export default function App() {
       body: JSON.stringify({ method: 'GET', path: '/', query: wafInput }),
     });
     setWafResult(await res.json());
+  };
+
+  const checkRepoTraining = (e) => {
+    e.preventDefault();
+    const q = lookupRepo.trim().toLowerCase();
+    if (!q) {
+      setLookupMsg('Enter a repo or website name to check.');
+      return;
+    }
+    const idx = history.findIndex((r) => (r.source_repo || '').toLowerCase().includes(q));
+    if (idx >= 0) {
+      const r = history[idx];
+      setSelectedIdx(idx);
+      setLookupMsg(
+        `Found "${r.source_repo}": Trained on ${r.dataset_rows} rows (${r.attack_rows} attack / ${r.benign_rows} benign) · ${r.learning_mode?.toUpperCase()} · Best: ${r.winner_model} (Score ${r.winner_score})`
+      );
+    } else {
+      setLookupMsg(`"${lookupRepo.trim()}" has not been trained yet. Paste it above and click "Stream & Train Best Model".`);
+    }
   };
 
   const candidates = automl?.candidates || automl?.supervised_results || [];
@@ -211,17 +232,36 @@ export default function App() {
             </section>
 
             {history.length > 0 && (
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-                {history.map((run, idx) => (
-                  <button
-                    key={run.source_repo + idx}
-                    onClick={() => setSelectedIdx(idx)}
-                    className={`nav-pill ${selectedIdx === idx ? 'active' : ''}`}
-                  >
-                    {run.source_repo} ({run.winner_model})
-                  </button>
-                ))}
-              </div>
+              <section className="glass-card">
+                <h2 style={{ marginTop: 0 }}>Trained Repositories &amp; Training Progress</h2>
+                <form onSubmit={checkRepoTraining} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+                  <input
+                    value={lookupRepo}
+                    onChange={(e) => setLookupRepo(e.target.value)}
+                    placeholder="Check repo/website training status (e.g. wiz-sec/open-cvdb)"
+                    className="input-field"
+                    style={{ flex: 1, minWidth: 260 }}
+                  />
+                  <button type="submit" className="btn btn-info">Check How Much Trained</button>
+                </form>
+                {lookupMsg && <p style={{ margin: '0 0 14px', fontSize: 13, color: '#93c5fd', fontWeight: 600 }}>{lookupMsg}</p>}
+
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  {history.map((run, idx) => (
+                    <button
+                      key={run.source_repo + idx}
+                      onClick={() => setSelectedIdx(idx)}
+                      className={`nav-pill ${selectedIdx === idx ? 'active' : ''}`}
+                      style={{ textAlign: 'left' }}
+                    >
+                      <div>{run.source_repo}</div>
+                      <div style={{ fontSize: 11, opacity: 0.85, marginTop: 2 }}>
+                        {run.dataset_rows} rows · {run.winner_model} (Score {run.winner_score ?? run.supervised_results?.[0]?.final_score})
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
             )}
 
             {automl && (
