@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from backend.app.core.config import settings
 from backend.app.services.waf_engine import WAFEngine
+from ml.automl.all_models_report import build_all_models_report
 from ml.automl.engine import AutoMLEngine
 from ml.automl.report import generate_justification_report
 from ml.datasets.payloads_loader import build_waf_dataset
@@ -84,3 +85,21 @@ def get_justification_report() -> HTMLResponse:
     if not report_html.exists():
         raise HTTPException(status_code=404, detail="Report not generated yet.")
     return HTMLResponse(content=report_html.read_text(encoding="utf-8"))
+
+
+@router.get("/all-models")
+def get_all_models_summary() -> dict[str, Any]:
+    """Return comparison results for every ML module (WAF, AWS Infra, Scanner, Drift)."""
+    summary_path = settings.models_dir / "all_models_summary.json"
+    if not summary_path.exists():
+        return build_all_models_report(settings.models_dir, settings.reports_dir)
+    return json.loads(summary_path.read_text(encoding="utf-8"))
+
+
+@router.get("/all-models-report", response_class=HTMLResponse)
+def get_all_models_report() -> HTMLResponse:
+    """Serve the complete HTML Justification Report covering all ChainState ML models."""
+    out_html = settings.reports_dir / "all_models_justification_report.html"
+    if not out_html.exists():
+        build_all_models_report(settings.models_dir, settings.reports_dir)
+    return HTMLResponse(content=out_html.read_text(encoding="utf-8"))

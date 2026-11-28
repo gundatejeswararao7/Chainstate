@@ -2,10 +2,13 @@
   "projects": [],
   "scans": [
     {
-      "id": "988b16d2-1c2c-40dd-89eb-2a42171eb849",
+      "id": "6c13a542-718b-46db-a0a5-d9e53635545a",
       "project_id": null,
       "project_name": "DemoApp",
       "trigger_type": "manual",
+      "commit_sha": null,
+      "commit_author": null,
+      "branch": null,
       "findings_count": 1,
       "findings": [
         {
@@ -20,46 +23,8 @@
         }
       ],
       "fix_status": "approved_and_queued",
-      "report_url": "/api/scans/988b16d2-1c2c-40dd-89eb-2a42171eb849/report",
-      "created_at": "2026-11-28T05:46:35.810343+00:00",
-      "prompt_next": "Close these backdoors and fix these issues?"
-    },
-    {
-      "id": "3626f604-7e32-4053-bc79-ed49a0aeced8",
-      "project_id": null,
-      "trigger_type": "manual",
-      "findings_count": 1,
-      "findings": [
-        {
-          "file_path": "main.py",
-          "line_number": 1,
-          "issue": "Dynamic code evaluation (eval/exec)",
-          "severity": "high",
-          "reason": "Executing dynamic strings allows attackers to run arbitrary code on the server.",
-          "suggested_fix": "Replace eval/exec with safe parsing (e.g., ast.literal_eval or json.loads).",
-          "reference": "CWE-95"
-        }
-      ],
-      "created_at": "2026-11-28T05:37:27.016018+00:00",
-      "prompt_next": "Close these backdoors and fix these issues?"
-    },
-    {
-      "id": "f7f71f55-0f1e-4270-bea1-b3489fb45f80",
-      "project_id": null,
-      "trigger_type": "manual",
-      "findings_count": 1,
-      "findings": [
-        {
-          "file_path": "main.py",
-          "line_number": 1,
-          "issue": "Dynamic code evaluation (eval/exec)",
-          "severity": "high",
-          "reason": "Executing dynamic strings allows attackers to run arbitrary code on the server.",
-          "suggested_fix": "Replace eval/exec with safe parsing (e.g., ast.literal_eval or json.loads).",
-          "reference": "CWE-95"
-        }
-      ],
-      "created_at": "2026-11-28T05:41:27.666705+00:00",
+      "report_url": "/api/scans/6c13a542-718b-46db-a0a5-d9e53635545a/report",
+      "created_at": "2026-11-28T07:19:25.003437+00:00",
       "prompt_next": "Close these backdoors and fix these issues?"
     }
   ]

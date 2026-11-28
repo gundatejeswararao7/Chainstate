@@ -4,6 +4,7 @@ export default function App() {
   const [tab, setTab] = useState('overview');
   const [status, setStatus] = useState(null);
   const [automl, setAutoml] = useState(null);
+  const [allModels, setAllModels] = useState(null);
   const [activePool, setActivePool] = useState('supervised');
   const [datasetRepo, setDatasetRepo] = useState('swisskyrepo/PayloadsAllTheThings');
   const [training, setTraining] = useState(false);
@@ -12,12 +13,14 @@ export default function App() {
 
   const loadData = async () => {
     try {
-      const [sRes, aRes] = await Promise.all([
+      const [sRes, aRes, mRes] = await Promise.all([
         fetch('/api/integrations/status'),
         fetch('/api/waf/summary'),
+        fetch('/api/waf/all-models'),
       ]);
       if (sRes.ok) setStatus(await sRes.json());
       if (aRes.ok) setAutoml(await aRes.json());
+      if (mRes.ok) setAllModels(await mRes.json());
     } catch {
       // Backend not started yet
     }
@@ -84,8 +87,8 @@ export default function App() {
               </p>
             </div>
           </div>
-          <a href="/api/waf/report" target="_blank" rel="noreferrer" className="btn btn-primary" style={{ textDecoration: 'none' }}>
-            AutoML Justification Report
+          <a href="/api/waf/all-models-report" target="_blank" rel="noreferrer" className="btn btn-primary" style={{ textDecoration: 'none' }}>
+            All Models Output Report (HTML)
           </a>
         </header>
 
@@ -190,6 +193,37 @@ export default function App() {
                 </>
               )}
             </section>
+
+            {allModels && (
+              <section className="glass-card">
+                <h2 style={{ marginTop: 0 }}>All ChainState ML Modules (WAF, AWS Infra, Scanner, Cloud Drift)</h2>
+                {(allModels.sections || []).map((sec) => (
+                  <div key={sec.id} style={{ background: 'rgba(15,23,42,0.75)', padding: 16, borderRadius: 12, marginBottom: 14 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 10 }}>
+                      <strong>{sec.title}</strong>
+                      <span style={{ color: '#4ade80', fontWeight: 700 }}>Best: {sec.winner}</span>
+                    </div>
+                    {sec.results.map((r) => (
+                      <div key={r.name} style={{ marginBottom: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
+                          <span>{r.name} ({r.learning_type}) {r.verdict === 'Selected' ? '⭐' : ''}</span>
+                          <span>Score: {r.final_score} | Acc: {r.accuracy} | F1: {r.f1}</span>
+                        </div>
+                        <div className="bar-track">
+                          <div
+                            className="bar-fill"
+                            style={{
+                              width: `${Math.round((r.final_score || 0) * 100)}%`,
+                              background: r.verdict === 'Selected' ? '#22c55e' : r.verdict === 'Runner-up' ? '#3b82f6' : '#64748b',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </section>
+            )}
           </>
         )}
 
