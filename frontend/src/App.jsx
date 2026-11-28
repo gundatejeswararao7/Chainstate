@@ -280,6 +280,23 @@ export default function App() {
 
               {automl ? (
                 <>
+                  <div style={{ background: 'rgba(22, 163, 74, 0.12)', border: '1px solid rgba(34, 197, 94, 0.35)', padding: 16, borderRadius: 12, marginBottom: 16 }}>
+                    <div style={{ fontSize: 13, color: '#4ade80', fontWeight: 700, textTransform: 'uppercase' }}>
+                      Recommended Learning Type &amp; Best Model
+                    </div>
+                    <div style={{ fontSize: 18, fontWeight: 800, marginTop: 4 }}>
+                      Supervised → {automl.winner_supervised} (Primary) + Unsupervised → {automl.winner_unsupervised} (Zero-Day Layer)
+                    </div>
+                    <p style={{ margin: '6px 0 0', fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
+                      <strong>Why Supervised is better here:</strong> This dataset has {automl.dataset_rows} labeled samples ({automl.attack_rows} attack + {automl.benign_rows} benign).{' '}
+                      <strong>{automl.winner_supervised}</strong> achieves{' '}
+                      <strong>{automl.supervised_results?.[0]?.recall}</strong> Recall with{' '}
+                      <strong>{automl.supervised_results?.[0]?.fpr}</strong> False Positive Rate at{' '}
+                      <strong>{automl.supervised_results?.[0]?.latency_ms} ms</strong>/req, whereas the best Unsupervised model (<strong>{automl.winner_unsupervised}</strong>) has{' '}
+                      <strong>{automl.unsupervised_results?.[0]?.fpr}</strong> FPR.
+                    </p>
+                  </div>
+
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
                     {[
                       { key: 'supervised', label: `Supervised (Best: ${automl.winner_supervised})` },
