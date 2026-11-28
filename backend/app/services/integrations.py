@@ -70,9 +70,18 @@ def check_aws_status() -> dict[str, Any]:
             "detail": "boto3 not installed yet (Phase 4)",
         }
     try:
-        sts = boto3.client("sts", region_name=settings.aws_region)
+        kwargs: dict[str, Any] = {"region_name": settings.aws_region}
+        if settings.aws_access_key_id and settings.aws_secret_access_key:
+            kwargs["aws_access_key_id"] = settings.aws_access_key_id
+            kwargs["aws_secret_access_key"] = settings.aws_secret_access_key
+        sts = boto3.client("sts", **kwargs)
         ident = sts.get_caller_identity()
-        return {"configured": True, "connected": True, "account": ident.get("Account")}
+        return {
+            "configured": True,
+            "connected": True,
+            "account": ident.get("Account"),
+            "region": settings.aws_region,
+        }
     except Exception as exc:
         return {"configured": False, "connected": False, "detail": str(exc)}
 

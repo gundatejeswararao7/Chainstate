@@ -36,6 +36,8 @@ class Settings(BaseSettings):
 
     # AWS (Phase 4+)
     aws_region: str = "us-east-1"
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
     aws_external_id: str = ""
 
     # Gemini AI
