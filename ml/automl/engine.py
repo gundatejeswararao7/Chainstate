@@ -25,6 +25,7 @@ from sklearn.naive_bayes import ComplementNB
 from sklearn.neighbors import LocalOutlierFactor
 from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.preprocessing import MaxAbsScaler
+from sklearn.semi_supervised import LabelSpreading, SelfTrainingClassifier
 from sklearn.svm import LinearSVC, OneClassSVM
 from xgboost import XGBClassifier
 
@@ -138,9 +139,13 @@ class AutoMLEngine:
         unsup_results, unsup_models = self._run_unsupervised_pool(
             X_train_scaled, X_test_scaled, y_train, y_test
         )
+        semi_results, semi_models = self._run_semi_supervised_pool(
+            X_train_scaled, X_test_scaled, y_train, y_test
+        )
 
         winner_sup_name = sup_results[0].name
         winner_unsup_name = unsup_results[0].name
+        winner_semi_name = semi_results[0].name
 
         models_dir.mkdir(parents=True, exist_ok=True)
         bundle_path = models_dir / "waf_model_bundle.joblib"
@@ -152,6 +157,8 @@ class AutoMLEngine:
                 "supervised_model": sup_models[winner_sup_name],
                 "unsupervised_name": winner_unsup_name,
                 "unsupervised_model": unsup_models[winner_unsup_name],
+                "semi_supervised_name": winner_semi_name,
+                "semi_supervised_model": semi_models[winner_semi_name],
                 "learning_mode": mode,
             },
             bundle_path,
@@ -164,8 +171,10 @@ class AutoMLEngine:
             "benign_rows": int((y == 0).sum()),
             "supervised_results": [asdict(r) for r in sup_results],
             "unsupervised_results": [asdict(r) for r in unsup_results],
+            "semi_supervised_results": [asdict(r) for r in semi_results],
             "winner_supervised": winner_sup_name,
             "winner_unsupervised": winner_unsup_name,
+            "winner_semi_supervised": winner_semi_name,
             "winner_confusion_matrix": sup_extras[winner_sup_name]["cm"],
             "winner_roc": sup_extras[winner_sup_name]["roc"],
             "bundle_path": str(bundle_path),
@@ -308,6 +317,88 @@ class AutoMLEngine:
                 CandidateResult(
                     name=name,
                     learning_type="Unsupervised",
+                    accuracy=round(acc, 4),
+                    precision=round(prec, 4),
+                    recall=round(rec, 4),
+                    f1=round(f1, 4),
+                    roc_auc=round(auc, 4),
+                    fpr=round(fpr, 4),
+                    latency_ms=round(latency_ms, 4),
+                    train_time_s=round(train_time, 3),
+                    final_score=round(score, 4),
+                    verdict="Candidate",
+                    reason="",
+                )
+            )
+
+        self._assign_verdicts(results, enforce_thresholds=False)
+        return results, fitted_models
+
+    def _run_semi_supervised_pool(
+        self,
+        X_train_scaled: Any,
+        X_test_scaled: Any,
+        y_train: np.ndarray,
+        y_test: np.ndarray,
+    ) -> tuple[list[CandidateResult], dict[str, Any]]:
+        """Simulate 20% labeled + 80% unlabeled (-1) and train semi-supervised models."""
+        rng = np.random.RandomState(self.random_state)
+        n_train = min(X_train_scaled.shape[0], 2000)
+        X_sub = X_train_scaled[:n_train]
+        y_sub = y_train[:n_train].copy()
+        unlabeled_mask = rng.rand(n_train) > 0.20
+        y_semi = y_sub.copy()
+        y_semi[unlabeled_mask] = -1
+
+        candidates: list[tuple[str, Any, bool]] = [
+            (
+                "Self-Training (Logistic Regression)",
+                SelfTrainingClassifier(LogisticRegression(max_iter=400, random_state=self.random_state)),
+                False,
+            ),
+            (
+                "Self-Training (Random Forest)",
+                SelfTrainingClassifier(RandomForestClassifier(n_estimators=80, n_jobs=-1, random_state=self.random_state)),
+                False,
+            ),
+            (
+                "Label Spreading",
+                LabelSpreading(kernel="rbf", max_iter=20),
+                True,
+            ),
+        ]
+
+        results: list[CandidateResult] = []
+        fitted_models: dict[str, Any] = {}
+        X_sub_dense = X_sub.toarray()
+        X_test_dense = X_test_scaled.toarray()
+
+        for name, model, needs_dense in candidates:
+            Xtr = X_sub_dense if needs_dense else X_sub
+            Xte = X_test_dense if needs_dense else X_test_scaled
+
+            t0 = time.perf_counter()
+            model.fit(Xtr, y_semi)
+            train_time = time.perf_counter() - t0
+
+            t1 = time.perf_counter()
+            y_pred = model.predict(Xte)
+            latency_ms = ((time.perf_counter() - t1) * 1000.0) / max(Xte.shape[0], 1)
+
+            if hasattr(model, "predict_proba"):
+                y_score = model.predict_proba(Xte)[:, 1]
+            else:
+                y_score = y_pred.astype(float)
+
+            acc, prec, rec, f1, auc, fpr = _evaluate_predictions(
+                y_test, y_pred, y_score, latency_ms
+            )
+            score = _compute_weighted_score(prec, rec, f1, fpr, latency_ms)
+            fitted_models[name] = model
+            results.append(
+                CandidateResult(
+                    name=name,
+                    learning_type="Semi-Supervised",
                     accuracy=round(acc, 4),
                     precision=round(prec, 4),
                     recall=round(rec, 4),

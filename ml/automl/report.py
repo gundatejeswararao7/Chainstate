@@ -37,7 +37,8 @@ REPORT_HTML_TEMPLATE = Template(
        <strong>Total Samples:</strong> {{ summary.dataset_rows }}
        (Attack: {{ summary.attack_rows }}, Benign: {{ summary.benign_rows }})</p>
     <p><strong>Selected Supervised WAF Model:</strong> {{ summary.winner_supervised }} |
-       <strong>Selected Zero-Day Unsupervised Model:</strong> {{ summary.winner_unsupervised }}</p>
+       <strong>Selected Zero-Day Unsupervised Model:</strong> {{ summary.winner_unsupervised }} |
+       <strong>Selected Semi-Supervised Model:</strong> {{ summary.winner_semi_supervised }}</p>
   </div>
 
   <div class="card">
@@ -77,6 +78,28 @@ REPORT_HTML_TEMPLATE = Template(
           <td>{{ r.name }}</td><td>{{ r.accuracy }}</td><td>{{ r.precision }}</td>
           <td>{{ r.recall }}</td><td>{{ r.f1 }}</td><td>{{ r.fpr }}</td>
           <td>{{ r.latency_ms }}</td><td>{{ r.final_score }}</td>
+          <td><strong>{{ r.verdict }}</strong> — {{ r.reason }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Semi-Supervised Candidate Comparison (20% Labeled + 80% Unlabeled)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th>
+          <th>F1</th><th>ROC-AUC</th><th>FPR</th><th>Latency (ms)</th><th>Score</th><th>Verdict &amp; Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in summary.semi_supervised_results %}
+        <tr class="{% if r.verdict == 'Selected' %}selected{% elif r.verdict == 'Runner-up' %}runner{% endif %}">
+          <td>{{ r.name }}</td><td>{{ r.accuracy }}</td><td>{{ r.precision }}</td>
+          <td>{{ r.recall }}</td><td>{{ r.f1 }}</td><td>{{ r.roc_auc }}</td>
+          <td>{{ r.fpr }}</td><td>{{ r.latency_ms }}</td><td>{{ r.final_score }}</td>
           <td><strong>{{ r.verdict }}</strong> — {{ r.reason }}</td>
         </tr>
         {% endfor %}
