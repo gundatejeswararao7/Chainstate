@@ -37,10 +37,13 @@ def test_ownership_confirmation_required() -> None:
     assert exc.value.status_code == 400
 
 
-def test_quick_scan_and_integrations_status() -> None:
+def test_quick_scan_and_integrations_status(monkeypatch: pytest.MonkeyPatch) -> None:
     res = quick_code_scan(QuickScanRequest(file_path="main.py", code="eval(user_input)"))
     assert res["findings_count"] == 1
     assert res["prompt_next"] == "Close these backdoors and fix these issues?"
 
+    monkeypatch.setattr("backend.app.core.config.settings.github_token", "")
+    monkeypatch.setattr("backend.app.core.config.settings.supabase_url", "")
+    monkeypatch.setattr("backend.app.core.config.settings.gemini_api_key", "")
     status = asyncio.run(get_all_integrations_status())
     assert set(status.keys()) == {"github", "supabase", "gemini", "aws", "waf_model_ready"}
