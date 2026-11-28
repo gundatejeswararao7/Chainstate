@@ -5,8 +5,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import joblib
 import numpy as np
+
+from backend.app.core.config import settings
 
 
 @dataclass
@@ -43,6 +46,20 @@ class WAFEngine:
         return self._bundle is not None
 
     def inspect(self, payload_text: str) -> WAFDecision:
+        # If an external ML Model Service is connected, query it first
+        if settings.ml_service_url:
+            try:
+                resp = httpx.post(
+                    f"{settings.ml_service_url.rstrip('/')}/predict",
+                    json={"text": payload_text},
+                    timeout=5.0,
+                )
+                if resp.status_code == 200:
+                    d = resp.json()
+                    return WAFDecision(**d)
+            except httpx.HTTPError:
+                pass
+
         if not self._bundle:
             raise RuntimeError("WAF model bundle not loaded. Run /api/waf/train first.")
 

@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Gemini AI
     gemini_api_key: str = ""
 
+    # Optional External ML Model Service (if training runs in a separate app)
+    ml_service_url: str = ""
+
     # Queue
     redis_url: str = "redis://localhost:6379/0"
 
