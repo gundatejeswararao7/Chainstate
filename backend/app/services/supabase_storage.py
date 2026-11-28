@@ -22,14 +22,17 @@ def is_supabase_storage_configured() -> bool:
 def ensure_bucket(bucket: str = DEFAULT_BUCKET) -> None:
     if not is_supabase_storage_configured():
         return
-    url = f"{settings.supabase_url.rstrip('/')}/storage/v1/bucket"
+    base = f"{settings.supabase_url.rstrip('/')}/storage/v1/bucket"
     with httpx.Client(timeout=15.0) as client:
+        check = client.get(f"{base}/{bucket}", headers=_headers())
+        if check.status_code == 200:
+            return
         resp = client.post(
-            url,
+            base,
             headers={**_headers(), "Content-Type": "application/json"},
             json={"id": bucket, "name": bucket, "public": False},
         )
-        if resp.status_code not in (200, 201, 409):
+        if resp.status_code not in (200, 201, 409) and "already exists" not in resp.text.lower():
             resp.raise_for_status()
 
 
