@@ -17,6 +17,10 @@ export default function App() {
   const [auditVerify, setAuditVerify] = useState(null);
 
   const [selectedDeployRepo, setSelectedDeployRepo] = useState('');
+  const [deploySourceType, setDeploySourceType] = useState('monitored_repo');
+  const [deployLinkOrZip, setDeployLinkOrZip] = useState('');
+  const [existingCloudSetup, setExistingCloudSetup] = useState(false);
+  const [existingResourceId, setExistingResourceId] = useState('');
   const [infraDesc, setInfraDesc] = useState('');
   const [deployPlan, setDeployPlan] = useState(null);
   const [deployModeTab, setDeployModeTab] = useState('terraform');
@@ -136,13 +140,18 @@ export default function App() {
   };
 
   const generateDeployPlan = async () => {
+    const targetRepo =
+      deploySourceType === 'monitored_repo' ? selectedDeployRepo : deployLinkOrZip.trim();
     const res = await fetch('/api/deploy/plan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        project_name: selectedDeployRepo ? selectedDeployRepo.split('/').pop() : (activeScan?.project_name || 'ChainState App'),
-        repo_full_name: selectedDeployRepo || null,
+        project_name: targetRepo ? targetRepo.split('/').pop().replace('.zip', '') : (activeScan?.project_name || 'ChainState App'),
+        source_type: deploySourceType,
+        repo_full_name: targetRepo || null,
         deploy_to_aws: true,
+        existing_cloud_setup: existingCloudSetup,
+        existing_resource_id: existingResourceId.trim(),
         description: infraDesc,
       }),
     });
@@ -369,22 +378,57 @@ export default function App() {
           <section className="glass-card">
             <h2 style={{ marginTop: 0 }}>Describe &amp; Deploy to AWS</h2>
             <p style={{ color: '#94a3b8', fontSize: 14, marginTop: 0 }}>
-              Select an existing/monitored GitHub repo, get Terraform code or step-by-step AWS Console steps, or deploy directly with AWS credentials.
+              Choose a monitored repo, GitHub link, or ZIP project. Describe your setup (or leave blank for AI design), audit the generated Terraform with ML, or update an existing cloud setup.
             </p>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+              {[
+                { id: 'monitored_repo', label: 'Monitored / Connected Repo' },
+                { id: 'github_link', label: 'Paste GitHub Link' },
+                { id: 'zip_upload', label: 'Uploaded ZIP Project' },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => setDeploySourceType(s.id)}
+                  className={`nav-pill ${deploySourceType === s.id ? 'active' : ''}`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-              <select
-                value={selectedDeployRepo}
-                onChange={(e) => setSelectedDeployRepo(e.target.value)}
-                className="input-field"
-                style={{ minWidth: 250 }}
-              >
-                <option value="">-- Select GitHub / Monitored Repo (Optional) --</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.repo_full_name || p.name}>
-                    {p.repo_full_name || p.name}
-                  </option>
-                ))}
-              </select>
+              {deploySourceType === 'monitored_repo' ? (
+                <select
+                  value={selectedDeployRepo}
+                  onChange={(e) => setSelectedDeployRepo(e.target.value)}
+                  className="input-field"
+                  style={{ minWidth: 250 }}
+                >
+                  <option value="">-- Select Monitored / Scanned Repo --</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.repo_full_name || p.name}>
+                      {p.repo_full_name || p.name}
+                    </option>
+                  ))}
+                </select>
+              ) : deploySourceType === 'github_link' ? (
+                <input
+                  value={deployLinkOrZip}
+                  onChange={(e) => setDeployLinkOrZip(e.target.value)}
+                  placeholder="https://github.com/owner/repo"
+                  className="input-field"
+                  style={{ minWidth: 260 }}
+                />
+              ) : (
+                <input
+                  type="file"
+                  accept=".zip"
+                  onChange={(e) => setDeployLinkOrZip(e.target.files?.[0]?.name || '')}
+                  style={{ alignSelf: 'center' }}
+                />
+              )}
+
               <input
                 value={infraDesc}
                 onChange={(e) => setInfraDesc(e.target.value)}
@@ -392,18 +436,49 @@ export default function App() {
                 className="input-field"
                 style={{ flex: 1, minWidth: 260 }}
               />
+            </div>
+
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
+                <input
+                  type="checkbox"
+                  checked={existingCloudSetup}
+                  onChange={(e) => setExistingCloudSetup(e.target.checked)}
+                />
+                Application is already set up in AWS (Update existing instead of creating new VPC)
+              </label>
+              {existingCloudSetup && (
+                <input
+                  value={existingResourceId}
+                  onChange={(e) => setExistingResourceId(e.target.value)}
+                  placeholder="Existing VPC / Resource ID (e.g. vpc-0abc123)"
+                  className="input-field"
+                  style={{ minWidth: 240 }}
+                />
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
               <button onClick={generateDeployPlan} className="btn btn-primary">
-                Generate Plan + Terraform + Console Steps
+                Generate Plan + Audit Terraform
               </button>
-              <a href="/api/deploy/cloudformation" target="_blank" rel="noreferrer" style={{ color: '#93c5fd', alignSelf: 'center', fontSize: 13 }}>
+              <a href="/api/deploy/cloudformation" target="_blank" rel="noreferrer" style={{ color: '#93c5fd', fontSize: 13 }}>
                 IAM Role CloudFormation YAML
               </a>
             </div>
             {deployPlan && (
               <div style={{ marginTop: 16, background: 'rgba(15,23,42,0.8)', padding: 16, borderRadius: 12 }}>
                 <div style={{ marginBottom: 10 }}>
-                  <strong>Status:</strong> {deployPlan.status} | <strong>Region:</strong> {deployPlan.region} | <strong>Est. Cost:</strong> ${deployPlan.estimated_monthly_usd}/mo
+                  <strong>Mode:</strong> {deployPlan.mode} | <strong>Status:</strong> {deployPlan.status} | <strong>Region:</strong> {deployPlan.region} | <strong>Est. Cost:</strong> ${deployPlan.estimated_monthly_usd}/mo
                 </div>
+                {deployPlan.terraform_audit && (
+                  <div style={{ marginBottom: 12, padding: 10, borderRadius: 8, background: deployPlan.terraform_audit.issues_count === 0 ? 'rgba(22,163,74,0.12)' : 'rgba(234,179,8,0.12)', border: '1px solid rgba(148,163,184,0.2)' }}>
+                    <strong>Terraform ML Security Audit ({deployPlan.terraform_audit.ml_model_used}):</strong>{' '}
+                    Syntax {deployPlan.terraform_audit.valid_syntax ? 'Valid' : 'Error'} ·{' '}
+                    {deployPlan.terraform_audit.issues_count} misconfigurations ·{' '}
+                    ML Risk Score: {deployPlan.terraform_audit.ml_misconfig_probability}
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
                   <button onClick={() => setDeployModeTab('terraform')} className={`nav-pill ${deployModeTab === 'terraform' ? 'active' : ''}`}>Terraform Code (.tf)</button>
                   <button onClick={() => setDeployModeTab('console')} className={`nav-pill ${deployModeTab === 'console' ? 'active' : ''}`}>AWS Console Step-by-Step</button>

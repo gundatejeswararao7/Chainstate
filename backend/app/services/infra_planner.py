@@ -10,6 +10,7 @@ import numpy as np
 
 from backend.app.core.config import settings
 from backend.app.services.supabase_storage import download_bytes
+from ml.automl.iac_model import audit_terraform_code
 
 
 def _heuristic_plan(
@@ -60,9 +61,21 @@ async def generate_infra_plan(
     description: str,
     app_type: str = "web_api",
     region: str = "us-east-1",
+    existing_cloud_setup: bool = False,
+    existing_resource_id: str = "",
 ) -> dict[str, Any]:
-    """Design AWS infrastructure from plain-language description or app metadata."""
+    """Design new AWS infra OR generate an incremental update plan for existing cloud setup."""
     plan = _heuristic_plan(description, app_type=app_type, region=region)
+    if existing_cloud_setup:
+        plan["mode"] = "update_existing_cloud"
+        # Do not recreate VPC if the user's app is already set up in AWS
+        plan["resources"] = [r for r in plan["resources"] if r["type"] != "aws_vpc"]
+        plan["existing_resource_id"] = existing_resource_id or "existing-vpc"
+        plan["connections"].insert(
+            0,
+            f"Updating existing cloud setup ({plan['existing_resource_id']}) — no new VPC created.",
+        )
+
     if settings.gemini_api_key and description.strip():
         try:
             url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
@@ -86,6 +99,7 @@ async def generate_infra_plan(
             pass
 
     plan["terraform_hcl"] = export_plan_to_terraform(plan)
+    plan["terraform_audit"] = audit_terraform_code(plan["terraform_hcl"])
     # Query AutoML Infra Recommender from Supabase Storage
     raw_model = download_bytes("infra_recommender.joblib")
     if raw_model:
@@ -113,10 +127,17 @@ async def generate_infra_plan(
 def export_plan_to_terraform(plan: dict[str, Any]) -> str:
     """Export an approved ChainState infrastructure plan as Terraform HCL."""
     region = plan.get("region", "us-east-1")
-    lines = [
-        f'provider "aws" {{\n  region = "{region}"\n}}\n',
-        'resource "aws_vpc" "chainstate_vpc" {\n  cidr_block = "10.0.0.0/16"\n  tags = { managed_by = "chainstate" }\n}\n',
-    ]
+    is_update = plan.get("mode") == "update_existing_cloud"
+    existing_id = plan.get("existing_resource_id", "vpc-existing")
+    lines = [f'provider "aws" {{\n  region = "{region}"\n}}\n']
+    if is_update:
+        lines.append(
+            f'data "aws_vpc" "existing_vpc" {{\n  id = "{existing_id}"\n}}\n'
+        )
+    else:
+        lines.append(
+            'resource "aws_vpc" "chainstate_vpc" {\n  cidr_block = "10.0.0.0/16"\n  tags = { managed_by = "chainstate" }\n}\n'
+        )
     for r in plan.get("resources", []):
         if r["type"] == "aws_instance":
             lines.append(
@@ -130,11 +151,12 @@ def export_plan_to_terraform(plan: dict[str, Any]) -> str:
         elif r["type"] == "aws_db_instance":
             lines.append(
                 'resource "aws_db_instance" "chainstate_db" {\n'
-                '  allocated_storage = 20\n'
-                '  engine            = "postgres"\n'
-                '  instance_class    = "db.t3.micro"\n'
+                '  allocated_storage   = 20\n'
+                '  engine              = "postgres"\n'
+                '  instance_class      = "db.t3.micro"\n'
+                '  storage_encrypted   = true\n'
                 '  skip_final_snapshot = true\n'
-                '  tags              = { managed_by = "chainstate" }\n'
+                '  tags                = { managed_by = "chainstate" }\n'
                 '}\n'
             )
     return "\n".join(lines)

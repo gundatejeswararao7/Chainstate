@@ -34,8 +34,11 @@ def _save_deploys(store: dict[str, Any]) -> None:
 
 class PlanRequest(BaseModel):
     project_name: str = "ChainState App"
+    source_type: str = "monitored_repo"  # monitored_repo | github_link | zip_upload
     repo_full_name: str | None = None
     deploy_to_aws: bool = True
+    existing_cloud_setup: bool = False
+    existing_resource_id: str = ""
     description: str = ""
     app_type: str = "web_api"
     region: str = settings.aws_region
@@ -74,13 +77,19 @@ async def create_deploy_plan(req: PlanRequest) -> dict[str, Any]:
         }
 
     plan = await generate_infra_plan(
-        description=req.description, app_type=req.app_type, region=req.region
+        description=req.description,
+        app_type=req.app_type,
+        region=req.region,
+        existing_cloud_setup=req.existing_cloud_setup,
+        existing_resource_id=req.existing_resource_id,
     )
     plan_id = str(uuid.uuid4())
     record = {
         "id": plan_id,
         "project_name": req.project_name,
+        "source_type": req.source_type,
         "repo_full_name": req.repo_full_name,
+        "existing_cloud_setup": req.existing_cloud_setup,
         "status": "awaiting_approval",
         "created_at": datetime.now(timezone.utc).isoformat(),
         **plan,
