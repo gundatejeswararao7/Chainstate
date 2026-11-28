@@ -82,6 +82,13 @@ async def generate_infra_plan(
             pass
 
     plan["terraform_hcl"] = export_plan_to_terraform(plan)
+    plan["aws_console_steps"] = [
+        f"1. Open AWS Console -> VPC (Region: {region}) -> Create VPC (CIDR 10.0.0.0/16) with tag managed-by=chainstate.",
+        "2. Open EC2 -> Security Groups -> Create 'chainstate-app-sg' allowing HTTPS (443) and HTTP (80).",
+        "3. Open EC2 -> Instances -> Launch Instance (t3.small) in the VPC, attach 'chainstate-app-sg', and clone your GitHub repo in User Data.",
+        "4. Open RDS -> Create PostgreSQL (db.t3.micro) in private subnets, allowing port 5432 only from 'chainstate-app-sg'." if any(r["type"] == "aws_db_instance" for r in plan["resources"]) else "4. (Optional) Configure S3/CloudWatch logs for stateless app.",
+        "5. Open AWS WAF & Shield -> Create Web ACL ('chainstate-waf') and associate it with your ALB/API.",
+    ]
     return plan
 
 

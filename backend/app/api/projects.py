@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
@@ -71,6 +72,9 @@ def _persist_scan(
     trigger_type: str,
     findings: list[dict[str, Any]],
     project_id: str | None = None,
+    commit_sha: str | None = None,
+    commit_author: str | None = None,
+    branch: str | None = None,
 ) -> dict[str, Any]:
     scan_id = str(uuid.uuid4())
     scan_record = {
@@ -78,6 +82,9 @@ def _persist_scan(
         "project_id": project_id,
         "project_name": project_name,
         "trigger_type": trigger_type,
+        "commit_sha": commit_sha,
+        "commit_author": commit_author,
+        "branch": branch,
         "findings_count": len(findings),
         "findings": findings,
         "fix_status": "pending" if findings else "clean",
@@ -188,13 +195,48 @@ def decide_scan_fixes(scan_id: str, req: FixDecisionRequest) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail="Scan not found.")
 
 
+class MonitorToggleRequest(BaseModel):
+    repo_full_name: str
+    branch: str = "main"
+    enabled: bool = True
+
+
+@router.post("/monitoring/enroll")
+def enroll_project_monitoring(req: MonitorToggleRequest) -> dict[str, Any]:
+    """Enroll or toggle continuous push-triggered ChainState Monitoring for a GitHub repo."""
+    store = _load_store()
+    for p in store["projects"]:
+        if p.get("repo_full_name") == req.repo_full_name:
+            p["monitoring_enabled"] = req.enabled
+            p["status"] = "monitored" if req.enabled else "connected"
+            _save_store(store)
+            return p
+
+    project = {
+        "id": str(uuid.uuid4()),
+        "name": req.repo_full_name.split("/")[-1],
+        "source_type": "github",
+        "repo_full_name": req.repo_full_name,
+        "default_branch": req.branch,
+        "ownership_confirmed": True,
+        "scan_on_push": True,
+        "deploy_on_push": False,
+        "monitoring_enabled": req.enabled,
+        "status": "monitored" if req.enabled else "connected",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    store["projects"].insert(0, project)
+    _save_store(store)
+    return project
+
+
 @router.post("/webhooks/github/repo")
 async def github_repo_webhook(
     request: Request,
     x_hub_signature_256: str | None = Header(default=None),
     x_github_event: str = Header(default="push"),
 ) -> dict[str, Any]:
-    """Receive push / pull_request webhooks for connected user repositories."""
+    """Receive push / pull_request webhooks, scan changed files, and generate per-project report."""
     raw_body = await request.body()
     if not verify_github_signature(
         raw_body, x_hub_signature_256, settings.github_webhook_secret
@@ -206,16 +248,49 @@ async def github_repo_webhook(
 
     payload = await request.json()
     repo_name = payload.get("repository", {}).get("full_name")
+    branch = payload.get("ref", "").replace("refs/heads/", "") or "main"
+    head_commit = payload.get("head_commit") or {}
+    commit_sha = head_commit.get("id")
+    commit_author = (head_commit.get("author") or {}).get("name")
+
     changed_files: list[str] = []
     for commit in payload.get("commits", []):
         changed_files.extend(commit.get("added", []))
         changed_files.extend(commit.get("modified", []))
+    unique_files = sorted(set(changed_files))
+
+    findings: list[dict[str, Any]] = []
+    if repo_name and unique_files:
+        headers = {"Accept": "application/vnd.github.raw+json"}
+        if settings.github_token:
+            headers["Authorization"] = f"Bearer {settings.github_token}"
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            for file_path in unique_files[:20]:
+                url = f"https://api.github.com/repos/{repo_name}/contents/{file_path}"
+                params = {"ref": commit_sha} if commit_sha else {}
+                resp = await client.get(url, headers=headers, params=params)
+                if resp.status_code == 200:
+                    for f in scan_code_text(file_path, resp.text, waf=waf_engine):
+                        findings.append(f.to_dict())
+
+    scan_record = _persist_scan(
+        project_name=repo_name or "github-push",
+        trigger_type="push",
+        findings=findings,
+        commit_sha=commit_sha,
+        commit_author=commit_author,
+        branch=branch,
+    )
 
     return {
-        "status": "scan_queued",
+        "status": "scanned",
         "event": x_github_event,
         "repo": repo_name,
-        "branch": payload.get("ref", "").replace("refs/heads/", ""),
-        "commit_sha": (payload.get("head_commit") or {}).get("id"),
-        "changed_files": sorted(set(changed_files)),
+        "branch": branch,
+        "commit_sha": commit_sha,
+        "commit_author": commit_author,
+        "changed_files": unique_files,
+        "scan_id": scan_record["id"],
+        "findings_count": scan_record["findings_count"],
+        "report_url": scan_record["report_url"],
     }

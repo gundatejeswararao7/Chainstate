@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 export default function App() {
   const [section, setSection] = useState('overview');
   const [status, setStatus] = useState(null);
+  const [projects, setProjects] = useState([]);
   const [scans, setScans] = useState([]);
   const [activeScan, setActiveScan] = useState(null);
   const [wafInput, setWafInput] = useState('');
@@ -16,7 +17,10 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const [infraDesc, setInfraDesc] = useState('');
+  const [selectedDeployRepo, setSelectedDeployRepo] = useState('');
   const [deployPlan, setDeployPlan] = useState(null);
+  const [deployModeTab, setDeployModeTab] = useState('terraform');
+  const [monitorRepo, setMonitorRepo] = useState('');
   const [auditVerify, setAuditVerify] = useState(null);
   const [automl, setAutoml] = useState(null);
   const [activeTab, setActiveTab] = useState('supervised');
@@ -34,6 +38,7 @@ export default function App() {
       if (aRes.ok) setAutoml(await aRes.json());
       if (pRes.ok) {
         const data = await pRes.json();
+        setProjects(data.projects || []);
         setScans(data.scans || []);
         if ((data.scans || []).length > 0 && !activeScan) {
           setActiveScan(data.scans[0]);
@@ -133,7 +138,8 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        project_name: activeScan?.project_name || 'ChainState App',
+        project_name: selectedDeployRepo ? selectedDeployRepo.split('/').pop() : (activeScan?.project_name || 'ChainState App'),
+        repo_full_name: selectedDeployRepo || null,
         deploy_to_aws: true,
         description: infraDesc,
       }),
@@ -141,14 +147,26 @@ export default function App() {
     if (res.ok) setDeployPlan(await res.json());
   };
 
-  const approveDeploy = async (approved) => {
+  const approveDeploy = async (approved, dryRun = true) => {
     if (!deployPlan) return;
     const res = await fetch('/api/deploy/approve', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plan_id: deployPlan.id, approved, dry_run: true }),
+      body: JSON.stringify({ plan_id: deployPlan.id, approved, dry_run: dryRun }),
     });
     if (res.ok) setDeployPlan(await res.json());
+  };
+
+  const enrollMonitoring = async (e) => {
+    e.preventDefault();
+    if (!monitorRepo.trim()) return;
+    await fetch('/api/monitoring/enroll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo_full_name: monitorRepo.trim(), enabled: true }),
+    });
+    setMonitorRepo('');
+    loadData();
   };
 
   const verifyAuditIntegrity = async () => {
@@ -223,8 +241,9 @@ export default function App() {
           {[
             { id: 'overview', label: '1. Overview & AI Models' },
             { id: 'scanner', label: '2. Code Scanner & Reports' },
-            { id: 'deploy', label: '3. Cloud Deploy (AWS)' },
-            { id: 'waf_audit', label: '4. Live WAF & Blockchain Audit' },
+            { id: 'monitoring', label: '3. ChainState Monitoring' },
+            { id: 'deploy', label: '4. Cloud Deploy (AWS)' },
+            { id: 'waf_audit', label: '5. Live WAF & Blockchain Audit' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -454,23 +473,90 @@ export default function App() {
           </>
         )}
 
-        {/* TAB 3: AWS DEPLOYMENT ASSISTANT */}
+        {/* TAB 3: CHAINSTATE MONITORING */}
+        {section === 'monitoring' && (
+          <>
+            <section className="glass-card">
+              <h2 style={{ marginTop: 0 }}>ChainState Continuous Monitoring (Push-Triggered)</h2>
+              <p style={{ color: '#94a3b8', fontSize: 14, marginTop: 0 }}>
+                Enroll GitHub repositories here. Every push/commit webhook automatically scans the pushed files and generates a report for that project.
+              </p>
+              <form onSubmit={enrollMonitoring} style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <input
+                  value={monitorRepo}
+                  onChange={(e) => setMonitorRepo(e.target.value)}
+                  placeholder="owner/repo to monitor on every push"
+                  className="input-field"
+                  style={{ flex: 1, minWidth: 260 }}
+                />
+                <button type="submit" className="btn btn-primary">
+                  Add to ChainState Monitoring
+                </button>
+              </form>
+              {projects.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <h3 style={{ marginBottom: 8 }}>Monitored Repositories</h3>
+                  <ul style={{ paddingLeft: 18, margin: 0 }}>
+                    {projects.map((p) => (
+                      <li key={p.id} style={{ marginBottom: 6 }}>
+                        <strong>{p.repo_full_name || p.name}</strong> — <span>{p.monitoring_enabled ? '● Monitoring Active' : p.status}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+
+            <section className="glass-card">
+              <h2 style={{ marginTop: 0 }}>Commit-Triggered Scan Reports</h2>
+              {scans.length === 0 ? (
+                <p style={{ color: '#94a3b8' }}>No commit scans yet. Push to a monitored repo with your GitHub webhook active.</p>
+              ) : (
+                <ul style={{ paddingLeft: 18, margin: 0 }}>
+                  {scans.map((s) => (
+                    <li key={s.id} style={{ marginBottom: 8 }}>
+                      <strong>{s.project_name}</strong> ({s.trigger_type}{s.commit_sha ? ` · ${s.commit_sha.slice(0, 7)}` : ''}) — {s.findings_count} findings{' '}
+                      <a href={s.report_url} target="_blank" rel="noreferrer" style={{ color: '#60a5fa' }}>
+                        Open Report
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* TAB 4: AWS DEPLOYMENT ASSISTANT */}
         {section === 'deploy' && (
           <section className="glass-card">
             <h2 style={{ marginTop: 0 }}>Describe &amp; Deploy to AWS</h2>
             <p style={{ color: '#94a3b8', fontSize: 14, marginTop: 0 }}>
-              Describe your infrastructure in plain English (or leave blank for AI auto-design).
+              Select a monitored/connected GitHub repo, then get Terraform code, step-by-step AWS Console instructions, or deploy directly with your AWS credentials.
             </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+              <select
+                value={selectedDeployRepo}
+                onChange={(e) => setSelectedDeployRepo(e.target.value)}
+                className="input-field"
+                style={{ minWidth: 250 }}
+              >
+                <option value="">-- Select GitHub / Monitored Repo (Optional) --</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.repo_full_name || p.name}>
+                    {p.repo_full_name || p.name}
+                  </option>
+                ))}
+              </select>
               <input
                 value={infraDesc}
                 onChange={(e) => setInfraDesc(e.target.value)}
-                placeholder="e.g. 2 EC2 instances, PostgreSQL RDS, load balancer (or leave blank for AI auto-design)"
+                placeholder="Describe infrastructure or leave blank for AI auto-design"
                 className="input-field"
                 style={{ flex: 1, minWidth: 260 }}
               />
               <button onClick={generateDeployPlan} className="btn btn-primary">
-                Generate AWS Plan + Terraform
+                Generate Plan + Terraform + Console Steps
               </button>
               <a href="/api/deploy/cloudformation" target="_blank" rel="noreferrer" style={{ color: '#93c5fd', alignSelf: 'center', fontSize: 13 }}>
                 IAM Role CloudFormation YAML
@@ -478,17 +564,51 @@ export default function App() {
             </div>
             {deployPlan && (
               <div style={{ marginTop: 16, background: 'rgba(15,23,42,0.8)', padding: 16, borderRadius: 12 }}>
-                <div>
-                  <strong>Status:</strong> {deployPlan.status} | <strong>Est. Cost:</strong> ${deployPlan.estimated_monthly_usd}/mo
+                <div style={{ marginBottom: 10 }}>
+                  <strong>Status:</strong> {deployPlan.status} | <strong>Region:</strong> {deployPlan.region} | <strong>Est. Cost:</strong> ${deployPlan.estimated_monthly_usd}/mo
                 </div>
-                <ul style={{ marginTop: 8 }}>
-                  {(deployPlan.resources || []).map((r, idx) => (
-                    <li key={idx}><code>{r.type}</code> — {r.name} (${r.monthly_usd}/mo)</li>
-                  ))}
-                </ul>
-                <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-                  <button onClick={() => approveDeploy(true)} className="btn btn-success">Approve &amp; Deploy (Dry-Run)</button>
-                  <button onClick={() => approveDeploy(false)} className="btn btn-muted">Reject Plan</button>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                  <button onClick={() => setDeployModeTab('terraform')} className={`nav-pill ${deployModeTab === 'terraform' ? 'active' : ''}`}>
+                    Terraform Code (.tf)
+                  </button>
+                  <button onClick={() => setDeployModeTab('console')} className={`nav-pill ${deployModeTab === 'console' ? 'active' : ''}`}>
+                    AWS Console Step-by-Step
+                  </button>
+                  <button onClick={() => setDeployModeTab('resources')} className={`nav-pill ${deployModeTab === 'resources' ? 'active' : ''}`}>
+                    Resources ({(deployPlan.resources || []).length})
+                  </button>
+                </div>
+
+                {deployModeTab === 'terraform' && (
+                  <pre style={{ background: '#020617', padding: 12, borderRadius: 8, overflowX: 'auto', fontSize: 12 }}>
+                    {deployPlan.terraform_hcl}
+                  </pre>
+                )}
+                {deployModeTab === 'console' && (
+                  <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.7, fontSize: 13 }}>
+                    {(deployPlan.aws_console_steps || []).map((step, i) => (
+                      <li key={i}>{step}</li>
+                    ))}
+                  </ol>
+                )}
+                {deployModeTab === 'resources' && (
+                  <ul style={{ margin: 0 }}>
+                    {(deployPlan.resources || []).map((r, idx) => (
+                      <li key={idx}><code>{r.type}</code> — {r.name} (${r.monthly_usd}/mo)</li>
+                    ))}
+                  </ul>
+                )}
+
+                {deployPlan.connection_report && (
+                  <pre style={{ marginTop: 12, background: '#020617', padding: 12, borderRadius: 8, overflowX: 'auto', fontSize: 12 }}>
+                    {JSON.stringify(deployPlan.connection_report, null, 2)}
+                  </pre>
+                )}
+
+                <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+                  <button onClick={() => approveDeploy(true, true)} className="btn btn-info">Approve &amp; Dry-Run</button>
+                  <button onClick={() => approveDeploy(true, false)} className="btn btn-success">Approve &amp; Create Live in AWS</button>
+                  <button onClick={() => approveDeploy(false, true)} className="btn btn-muted">Reject Plan</button>
                 </div>
               </div>
             )}

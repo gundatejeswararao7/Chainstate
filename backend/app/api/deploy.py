@@ -34,10 +34,11 @@ def _save_deploys(store: dict[str, Any]) -> None:
 
 class PlanRequest(BaseModel):
     project_name: str = "ChainState App"
+    repo_full_name: str | None = None
     deploy_to_aws: bool = True
     description: str = ""
     app_type: str = "web_api"
-    region: str = "us-east-1"
+    region: str = settings.aws_region
 
 
 class ApproveDeployRequest(BaseModel):
@@ -79,6 +80,7 @@ async def create_deploy_plan(req: PlanRequest) -> dict[str, Any]:
     record = {
         "id": plan_id,
         "project_name": req.project_name,
+        "repo_full_name": req.repo_full_name,
         "status": "awaiting_approval",
         "created_at": datetime.now(timezone.utc).isoformat(),
         **plan,
@@ -101,20 +103,55 @@ def approve_and_deploy(req: ApproveDeployRequest) -> dict[str, Any]:
                 return {"plan_id": req.plan_id, "status": plan["status"]}
 
             version = len(store["baselines"]) + 1
+            live_aws_resources: list[dict[str, str]] = []
+            if not req.dry_run:
+                try:
+                    import boto3  # type: ignore
+
+                    kwargs: dict[str, Any] = {"region_name": plan["region"]}
+                    if settings.aws_access_key_id and settings.aws_secret_access_key:
+                        kwargs["aws_access_key_id"] = settings.aws_access_key_id
+                        kwargs["aws_secret_access_key"] = settings.aws_secret_access_key
+                    ec2 = boto3.client("ec2", **kwargs)
+                    vpc = ec2.create_vpc(
+                        CidrBlock="10.0.0.0/16",
+                        TagSpecifications=[
+                            {
+                                "ResourceType": "vpc",
+                                "Tags": [
+                                    {"Key": "Name", "Value": f"chainstate-{plan['project_name']}"},
+                                    {"Key": "managed-by", "Value": "chainstate"},
+                                ],
+                            }
+                        ],
+                    )
+                    vpc_id = vpc["Vpc"]["VpcId"]
+                    live_aws_resources.append({"type": "aws_vpc", "id": vpc_id})
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"AWS provisioning failed: {exc}") from exc
+
             baseline = {
                 "version": f"v{version}",
                 "plan_id": req.plan_id,
                 "project_name": plan["project_name"],
                 "region": plan["region"],
                 "resources": plan["resources"],
+                "live_aws_resources": live_aws_resources,
                 "dry_run": req.dry_run,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
             store["baselines"].insert(0, baseline)
-            plan["status"] = "deployed_dry_run" if req.dry_run else "deployed"
+            plan["status"] = "deployed_dry_run" if req.dry_run else "deployed_live_aws"
             plan["baseline_version"] = baseline["version"]
+            repo_note = (
+                f"git clone https://github.com/{plan['repo_full_name']}.git"
+                if plan.get("repo_full_name")
+                else "App source attached"
+            )
             plan["connection_report"] = {
                 "summary": f"Provisioned {len(plan['resources'])} resources tagged managed-by=chainstate",
+                "live_aws_resources": live_aws_resources,
+                "code_push_command": repo_note,
                 "connections": plan["connections"],
                 "estimated_monthly_usd": plan["estimated_monthly_usd"],
                 "baseline_version": baseline["version"],
