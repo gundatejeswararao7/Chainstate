@@ -56,8 +56,20 @@ def save_sync_state(state_file: Path, state: dict[str, Any]) -> None:
     state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
+def normalize_repo_name(raw: str) -> str:
+    """Normalize a GitHub URL or owner/repo string into 'owner/repo'."""
+    cleaned = raw.strip().rstrip("/")
+    if "github.com/" in cleaned:
+        cleaned = cleaned.split("github.com/", 1)[1]
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    parts = [p for p in cleaned.split("/") if p]
+    return "/".join(parts[:2]) if len(parts) >= 2 else cleaned
+
+
 async def fetch_latest_commit(repo_full_name: str, github_token: str = "") -> CommitInfo:
     """Fetch the latest commit metadata from GitHub REST API."""
+    repo_full_name = normalize_repo_name(repo_full_name)
     url = f"https://api.github.com/repos/{repo_full_name}/commits"
     headers = {"Accept": "application/vnd.github+json"}
     if github_token:
@@ -89,6 +101,7 @@ async def check_and_mark_repo_update(
     state_file: Path | None = None,
 ) -> dict[str, Any]:
     """Check if an upstream GitHub dataset repo has a new human-authored commit."""
+    repo_full_name = normalize_repo_name(repo_full_name)
     state_path = state_file or (settings.data_dir / "sync_state.json")
     state = load_sync_state(state_path)
     commit = await fetch_latest_commit(repo_full_name, settings.github_token)

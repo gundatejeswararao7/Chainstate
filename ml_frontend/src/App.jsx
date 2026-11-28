@@ -105,7 +105,7 @@ export default function App() {
   const retrainFromRepo = async (e) => {
     e.preventDefault();
     if (!datasetRepo.trim()) {
-      setTrainMsg('Enter a GitHub repository (e.g. wiz-sec/open-cvdb or swisskyrepo/PayloadsAllTheThings).');
+      setTrainMsg('No repo added. Please enter a GitHub repo or URL.');
       return;
     }
     setTrainMsg('');
@@ -128,8 +128,11 @@ export default function App() {
   };
 
   const pollUpstreamUpdates = async () => {
-    const target = datasetRepo.trim() || automl?.source_repo;
-    if (!target) return;
+    const target = datasetRepo.trim();
+    if (!target) {
+      setTrainMsg('No repo added. Please enter a GitHub repo or URL.');
+      return;
+    }
     setTrainMsg(`Checking ${target} for new human-authored commits...`);
     const res = await fetch(`/api/webhooks/datasets/poll?repo=${encodeURIComponent(target)}`, {
       method: 'POST',

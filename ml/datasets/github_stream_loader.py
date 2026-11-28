@@ -6,6 +6,7 @@ import httpx
 import pandas as pd
 
 from backend.app.core.config import settings
+from backend.app.services.dataset_sync import normalize_repo_name
 from ml.datasets.payloads_loader import generate_benign_samples
 
 
@@ -15,6 +16,7 @@ async def stream_github_dataset(
     max_files: int = 80,
 ) -> pd.DataFrame:
     """Fetch dataset files directly from GitHub REST API in memory (no git clone to disk)."""
+    repo_full_name = normalize_repo_name(repo_full_name)
     headers = {"Accept": "application/vnd.github+json"}
     if settings.github_token:
         headers["Authorization"] = f"Bearer {settings.github_token}"
