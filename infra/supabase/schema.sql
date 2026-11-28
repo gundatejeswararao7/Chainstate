@@ -115,33 +115,45 @@ returns boolean language sql stable security definer as $$
 $$;
 
 -- RLS Policies
+drop policy if exists "projects_select" on public.projects;
 create policy "projects_select" on public.projects
     for select using (public.has_project_access(id));
+drop policy if exists "projects_insert" on public.projects;
 create policy "projects_insert" on public.projects
     for insert with check (owner_id = auth.uid());
+drop policy if exists "projects_update" on public.projects;
 create policy "projects_update" on public.projects
     for update using (owner_id = auth.uid());
+drop policy if exists "projects_delete" on public.projects;
 create policy "projects_delete" on public.projects
     for delete using (owner_id = auth.uid());
 
+drop policy if exists "members_select" on public.project_members;
 create policy "members_select" on public.project_members
     for select using (public.has_project_access(project_id));
+drop policy if exists "members_manage" on public.project_members;
 create policy "members_manage" on public.project_members
     for all using (
         exists (select 1 from public.projects p where p.id = project_id and p.owner_id = auth.uid())
     );
 
+drop policy if exists "scans_select" on public.scans;
 create policy "scans_select" on public.scans
     for select using (public.has_project_access(project_id));
+drop policy if exists "scans_insert" on public.scans;
 create policy "scans_insert" on public.scans
     for insert with check (public.has_project_access(project_id));
 
+drop policy if exists "findings_select" on public.findings;
 create policy "findings_select" on public.findings
     for select using (public.has_project_access(project_id));
+drop policy if exists "findings_modify" on public.findings;
 create policy "findings_modify" on public.findings
     for all using (public.has_project_access(project_id));
 
+drop policy if exists "audit_select" on public.audit_logs;
 create policy "audit_select" on public.audit_logs
     for select using (project_id is null or public.has_project_access(project_id));
+drop policy if exists "audit_insert" on public.audit_logs;
 create policy "audit_insert" on public.audit_logs
     for insert with check (auth.uid() is not null);
