@@ -1,34 +1,20 @@
 import React, { useEffect, useState } from 'react';
 
-const cardStyle = {
-  background: '#111827',
-  border: '1px solid #1f2937',
-  borderRadius: '10px',
-  padding: '18px',
-  marginBottom: '18px',
-};
-
-const inputStyle = {
-  padding: 10,
-  borderRadius: 6,
-  border: '1px solid #334155',
-  background: '#0f172a',
-  color: '#fff',
-};
-
 export default function App() {
+  const [section, setSection] = useState('overview');
   const [status, setStatus] = useState(null);
   const [scans, setScans] = useState([]);
   const [activeScan, setActiveScan] = useState(null);
   const [wafInput, setWafInput] = useState("GET /users?id=1' OR 1=1 --");
   const [wafResult, setWafResult] = useState(null);
 
-  const [repoName, setRepoName] = useState('');
+  const [repoName, setRepoName] = useState('gundatejeswararao7/Chainstate');
   const [branch, setBranch] = useState('main');
   const [owned, setOwned] = useState(false);
   const [zipFile, setZipFile] = useState(null);
   const [scanning, setScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
   const [infraDesc, setInfraDesc] = useState('2 EC2 instances, PostgreSQL RDS, load balancer, auto scaling');
   const [deployPlan, setDeployPlan] = useState(null);
   const [auditVerify, setAuditVerify] = useState(null);
@@ -147,26 +133,6 @@ export default function App() {
     if (res.ok) setDeployPlan(await res.json());
   };
 
-  const verifyAuditIntegrity = async () => {
-    await fetch('/api/audit/anchor-merkle', { method: 'POST' });
-    const res = await fetch('/api/audit/verify');
-    if (res.ok) setAuditVerify(await res.json());
-  };
-
-  const retrainFromPayloadsRepo = async () => {
-    setTraining(true);
-    try {
-      await fetch('/api/waf/train', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clone_if_missing: true, max_per_category: 1200, repo_full_name: datasetRepo }),
-      });
-      await loadData();
-    } finally {
-      setTraining(false);
-    }
-  };
-
   const approveDeploy = async (approved) => {
     if (!deployPlan) return;
     const res = await fetch('/api/deploy/approve', {
@@ -197,308 +163,342 @@ export default function App() {
     }
   };
 
-  return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: 28 }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <div>
-          <h1 style={{ margin: 0 }}>ChainState Portal</h1>
-          <p style={{ margin: '4px 0 0', color: '#94a3b8' }}>
-            Code Security Scanner, Report Generator &amp; ML WAF
-          </p>
-        </div>
-        <a
-          href="/api/waf/report"
-          target="_blank"
-          rel="noreferrer"
-          style={{ background: '#2563eb', color: '#fff', padding: '10px 16px', borderRadius: 8, textDecoration: 'none', fontWeight: 600 }}
-        >
-          AutoML Justification Report
-        </a>
-      </header>
+  const modelRows =
+    !automl
+      ? []
+      : activeTab === 'supervised'
+      ? automl.supervised_results
+      : activeTab === 'unsupervised'
+      ? automl.unsupervised_results
+      : automl.semi_supervised_results || [];
 
-      <section style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>Integration Status</h2>
-        {!status ? (
-          <p style={{ color: '#94a3b8' }}>Start FastAPI backend on port 8000 to view live status.</p>
-        ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
-            {['github', 'supabase', 'gemini', 'aws'].map((key) => (
-              <div key={key} style={{ background: '#0f172a', padding: 12, borderRadius: 8, border: '1px solid #1e293b' }}>
-                <strong style={{ textTransform: 'uppercase' }}>{key}</strong>
-                <div style={{ marginTop: 6, color: status[key]?.connected ? '#4ade80' : '#facc15' }}>
-                  {status[key]?.connected ? 'Connected' : status[key]?.configured ? 'Configured' : 'Not Configured'}
-                </div>
+  return (
+    <>
+      <div className="bg-scene" />
+      <div className="bg-grid" />
+      <div className="container">
+        {/* 3D Animated Hero Header */}
+        <header className="hero-wrap">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+            <div className="cube-stage" aria-hidden="true">
+              <div className="cube-3d">
+                <div className="cube-face face-front" />
+                <div className="cube-face face-back" />
+                <div className="cube-face face-right" />
+                <div className="cube-face face-left" />
+                <div className="cube-face face-top" />
+                <div className="cube-face face-bottom" />
               </div>
-            ))}
-            <div style={{ background: '#0f172a', padding: 12, borderRadius: 8, border: '1px solid #1e293b' }}>
-              <strong>WAF MODEL</strong>
-              <div style={{ marginTop: 6, color: status.waf_model_ready ? '#4ade80' : '#f87171' }}>
-                {status.waf_model_ready ? 'Trained (PayloadsAllTheThings)' : 'Not Trained'}
-              </div>
+            </div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em' }}>
+                ChainState
+              </h1>
+              <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 14 }}>
+                AI Code Scanner · AutoML WAF · AWS Infrastructure · Merkle Audit
+              </p>
             </div>
           </div>
-        )}
-      </section>
+          <a
+            href="/api/waf/report"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-primary"
+            style={{ textDecoration: 'none' }}
+          >
+            AutoML Justification Report
+          </a>
+        </header>
 
-      <section style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>AutoML Model Comparison &amp; Graphs (PayloadsAllTheThings)</h2>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
-          <input
-            value={datasetRepo}
-            onChange={(e) => setDatasetRepo(e.target.value)}
-            placeholder="owner/PayloadsAllTheThings"
-            style={{ ...inputStyle, flex: 1, minWidth: 240 }}
-          />
-          <button onClick={retrainFromPayloadsRepo} disabled={training} style={{ background: '#2563eb', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
-            {training ? 'Training All Models...' : 'Sync Repo & Retrain AutoML'}
-          </button>
-          <span style={{ fontSize: 12, color: '#94a3b8' }}>
-            Webhook URL: <code>/api/webhooks/github/dataset</code>
-          </span>
-        </div>
+        {/* Simple, Understandable Section Tabs */}
+        <nav className="nav-pills">
+          {[
+            { id: 'overview', label: '1. Overview & AI Models' },
+            { id: 'scanner', label: '2. Code Scanner & Reports' },
+            { id: 'deploy', label: '3. Cloud Deploy (AWS)' },
+            { id: 'waf_audit', label: '4. Live WAF & Blockchain Audit' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setSection(tab.id)}
+              className={`nav-pill ${section === tab.id ? 'active' : ''}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
 
-        {automl ? (
+        {/* TAB 1: OVERVIEW & AUTOML GRAPHS */}
+        {section === 'overview' && (
           <>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
-              {[
-                { key: 'supervised', label: `Supervised (Best: ${automl.winner_supervised})`, list: automl.supervised_results },
-                { key: 'unsupervised', label: `Unsupervised (Best: ${automl.winner_unsupervised})`, list: automl.unsupervised_results },
-                { key: 'semi_supervised', label: `Semi-Supervised (Best: ${automl.winner_semi_supervised})`, list: automl.semi_supervised_results },
-              ].map((t) => (
-                <button
-                  key={t.key}
-                  onClick={() => setActiveTab(t.key)}
-                  style={{
-                    padding: '8px 14px',
-                    borderRadius: 6,
-                    border: '1px solid #334155',
-                    cursor: 'pointer',
-                    background: activeTab === t.key ? '#2563eb' : '#0f172a',
-                    color: '#fff',
-                    fontWeight: 600,
-                  }}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {(() => {
-              const rows =
-                activeTab === 'supervised'
-                  ? automl.supervised_results
-                  : activeTab === 'unsupervised'
-                  ? automl.unsupervised_results
-                  : automl.semi_supervised_results || [];
-              return (
-                <div>
-                  <div style={{ background: '#0f172a', padding: 14, borderRadius: 8, marginBottom: 14 }}>
-                    <div style={{ fontSize: 13, color: '#94a3b8', marginBottom: 10 }}>
-                      Weighted Score Graph (0.35 Recall + 0.25 F1 + 0.15 Precision + 0.15 (1-FPR) + 0.10 Latency) — {automl.dataset_rows} rows
+            <section className="glass-card">
+              <h2 style={{ marginTop: 0 }}>Connected Services</h2>
+              {!status ? (
+                <p style={{ color: '#94a3b8' }}>Start FastAPI backend on port 8000 to view live status.</p>
+              ) : (
+                <div className="status-grid">
+                  {['github', 'supabase', 'gemini', 'aws'].map((key) => (
+                    <div key={key} className="status-tile">
+                      <strong style={{ textTransform: 'uppercase', fontSize: 12, color: '#94a3b8' }}>{key}</strong>
+                      <div style={{ marginTop: 6, fontSize: 15, fontWeight: 700, color: status[key]?.connected ? '#4ade80' : '#facc15' }}>
+                        {status[key]?.connected ? '● Connected' : status[key]?.configured ? '● Configured' : '○ Not Configured'}
+                      </div>
                     </div>
-                    {rows.map((r) => (
-                      <div key={r.name} style={{ marginBottom: 8 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 3 }}>
+                  ))}
+                  <div className="status-tile">
+                    <strong style={{ fontSize: 12, color: '#94a3b8' }}>WAF MODEL</strong>
+                    <div style={{ marginTop: 6, fontSize: 15, fontWeight: 700, color: status.waf_model_ready ? '#4ade80' : '#f87171' }}>
+                      {status.waf_model_ready ? '● Trained & Ready' : '○ Not Trained'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <section className="glass-card">
+              <h2 style={{ marginTop: 0 }}>AutoML Model Comparison &amp; Graphs</h2>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' }}>
+                <input
+                  value={datasetRepo}
+                  onChange={(e) => setDatasetRepo(e.target.value)}
+                  placeholder="owner/PayloadsAllTheThings"
+                  className="input-field"
+                  style={{ flex: 1, minWidth: 240 }}
+                />
+                <button onClick={retrainFromPayloadsRepo} disabled={training} className="btn btn-primary">
+                  {training ? 'Training All 14 Models...' : 'Sync Repo & Retrain'}
+                </button>
+              </div>
+
+              {automl ? (
+                <>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+                    {[
+                      { key: 'supervised', label: `Supervised (Best: ${automl.winner_supervised})` },
+                      { key: 'unsupervised', label: `Unsupervised (Best: ${automl.winner_unsupervised})` },
+                      { key: 'semi_supervised', label: `Semi-Supervised (Best: ${automl.winner_semi_supervised})` },
+                    ].map((t) => (
+                      <button
+                        key={t.key}
+                        onClick={() => setActiveTab(t.key)}
+                        className={`nav-pill ${activeTab === t.key ? 'active' : ''}`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ background: 'rgba(15,23,42,0.75)', padding: 16, borderRadius: 12 }}>
+                    <div style={{ fontSize: 13, color: '#94a3b8', marginBottom: 12 }}>
+                      Dataset: {automl.dataset_rows} rows ({automl.attack_rows} attack / {automl.benign_rows} benign)
+                    </div>
+                    {modelRows.map((r) => (
+                      <div key={r.name} style={{ marginBottom: 11 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
                           <span>
                             <strong>{r.name}</strong> {r.verdict === 'Selected' ? '⭐ BEST' : `(${r.verdict})`}
                           </span>
                           <span>Score: {r.final_score} | Recall: {r.recall} | FPR: {r.fpr}</span>
                         </div>
-                        <div style={{ background: '#1e293b', height: 12, borderRadius: 6, overflow: 'hidden' }}>
+                        <div className="bar-track">
                           <div
+                            className="bar-fill"
                             style={{
                               width: `${Math.round((r.final_score || 0) * 100)}%`,
-                              height: '100%',
-                              background: r.verdict === 'Selected' ? '#22c55e' : r.verdict === 'Runner-up' ? '#3b82f6' : '#64748b',
+                              background:
+                                r.verdict === 'Selected'
+                                  ? 'linear-gradient(90deg,#22c55e,#10b981)'
+                                  : r.verdict === 'Runner-up'
+                                  ? 'linear-gradient(90deg,#3b82f6,#6366f1)'
+                                  : '#64748b',
                             }}
                           />
                         </div>
                       </div>
                     ))}
                   </div>
-                </div>
-              );
-            })()}
+                </>
+              ) : (
+                <p style={{ color: '#94a3b8' }}>Loading AutoML summary...</p>
+              )}
+            </section>
           </>
-        ) : (
-          <p style={{ color: '#94a3b8' }}>No AutoML summary loaded yet. Click "Sync Repo &amp; Retrain AutoML".</p>
         )}
-      </section>
 
-      <section style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>Scan Code (GitHub Repo or ZIP Upload)</h2>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, fontSize: 14 }}>
-          <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
-          I confirm I own or am authorized to scan this application
-        </label>
-        <form onSubmit={runGitHubScan} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-          <input
-            value={repoName}
-            onChange={(e) => setRepoName(e.target.value)}
-            placeholder="owner/repo (e.g. gundatejeswararao7/Chainstate)"
-            style={{ ...inputStyle, flex: 1, minWidth: 260 }}
-          />
-          <input
-            value={branch}
-            onChange={(e) => setBranch(e.target.value)}
-            placeholder="branch"
-            style={{ ...inputStyle, width: 110 }}
-          />
-          <button type="submit" disabled={scanning} style={{ background: '#16a34a', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
-            {scanning ? 'Scanning...' : 'Scan GitHub Repo'}
-          </button>
-        </form>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <input type="file" accept=".zip" onChange={(e) => setZipFile(e.target.files?.[0] || null)} />
-          <button onClick={runZipScan} disabled={scanning} style={{ background: '#0ea5e9', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
-            Scan Uploaded ZIP
-          </button>
-        </div>
-        {errorMsg && <p style={{ color: '#f87171', marginTop: 10 }}>{errorMsg}</p>}
-      </section>
-
-      {activeScan && (
-        <section style={cardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <h2 style={{ margin: 0 }}>
-              Scan Report: {activeScan.project_name} ({activeScan.findings_count} findings)
-            </h2>
-            <a
-              href={activeScan.report_url}
-              target="_blank"
-              rel="noreferrer"
-              style={{ background: '#334155', color: '#fff', padding: '8px 14px', borderRadius: 6, textDecoration: 'none', fontSize: 14 }}
-            >
-              Open Full HTML Report
-            </a>
-          </div>
-          {activeScan.findings_count > 0 && (
-            <>
-              <div style={{ overflowX: 'auto', marginTop: 12 }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ background: '#0f172a', textAlign: 'left' }}>
-                      <th style={{ padding: 8 }}>File : Line</th>
-                      <th style={{ padding: 8 }}>Issue</th>
-                      <th style={{ padding: 8 }}>Why Dangerous</th>
-                      <th style={{ padding: 8 }}>Severity</th>
-                      <th style={{ padding: 8 }}>ML Conf</th>
-                      <th style={{ padding: 8 }}>Suggested Fix</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeScan.findings.map((f, i) => (
-                      <tr key={i} style={{ borderTop: '1px solid #1f2937' }}>
-                        <td style={{ padding: 8 }}><code>{f.file_path}:{f.line_number}</code></td>
-                        <td style={{ padding: 8 }}><strong>{f.issue}</strong></td>
-                        <td style={{ padding: 8 }}>{f.reason}</td>
-                        <td style={{ padding: 8, textTransform: 'uppercase' }}>{f.severity}</td>
-                        <td style={{ padding: 8 }}>{f.ml_confidence}</td>
-                        <td style={{ padding: 8 }}>{f.suggested_fix}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+        {/* TAB 2: CODE SCANNER & REPORTS */}
+        {section === 'scanner' && (
+          <>
+            <section className="glass-card">
+              <h2 style={{ marginTop: 0 }}>Scan Application (GitHub Repo or ZIP)</h2>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, fontSize: 14 }}>
+                <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
+                I confirm I own or am authorized to scan this application
+              </label>
+              <form onSubmit={runGitHubScan} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+                <input
+                  value={repoName}
+                  onChange={(e) => setRepoName(e.target.value)}
+                  placeholder="owner/repo"
+                  className="input-field"
+                  style={{ flex: 1, minWidth: 260 }}
+                />
+                <input
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  placeholder="branch"
+                  className="input-field"
+                  style={{ width: 110 }}
+                />
+                <button type="submit" disabled={scanning} className="btn btn-success">
+                  {scanning ? 'Scanning...' : 'Scan GitHub Repo'}
+                </button>
+              </form>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input type="file" accept=".zip" onChange={(e) => setZipFile(e.target.files?.[0] || null)} />
+                <button onClick={runZipScan} disabled={scanning} className="btn btn-info">
+                  Scan Uploaded ZIP
+                </button>
               </div>
-              <div style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'center' }}>
-                <strong>Close these backdoors and fix these issues?</strong>
-                <button onClick={() => handleFixDecision(true)} style={{ background: '#16a34a', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
-                  Yes, Approve Fixes
-                </button>
-                <button onClick={() => handleFixDecision(false)} style={{ background: '#475569', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
-                  No, Report Only
-                </button>
-                <span style={{ color: '#94a3b8', fontSize: 13 }}>Status: {activeScan.fix_status}</span>
+              {errorMsg && <p style={{ color: '#f87171', marginTop: 10 }}>{errorMsg}</p>}
+            </section>
+
+            {activeScan && (
+              <section className="glass-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <h2 style={{ margin: 0 }}>
+                    {activeScan.project_name} — {activeScan.findings_count} Findings
+                  </h2>
+                  <a href={activeScan.report_url} target="_blank" rel="noreferrer" className="btn btn-muted" style={{ textDecoration: 'none' }}>
+                    Open Full HTML Report
+                  </a>
+                </div>
+                {activeScan.findings_count > 0 && (
+                  <>
+                    <div style={{ overflowX: 'auto', marginTop: 14 }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                        <thead>
+                          <tr style={{ background: 'rgba(15,23,42,0.85)', textAlign: 'left' }}>
+                            <th style={{ padding: 10 }}>File : Line</th>
+                            <th style={{ padding: 10 }}>Issue</th>
+                            <th style={{ padding: 10 }}>Why Dangerous</th>
+                            <th style={{ padding: 10 }}>Severity</th>
+                            <th style={{ padding: 10 }}>AI Risk</th>
+                            <th style={{ padding: 10 }}>Suggested Fix</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activeScan.findings.map((f, i) => (
+                            <tr key={i} style={{ borderTop: '1px solid rgba(148,163,184,0.12)' }}>
+                              <td style={{ padding: 10 }}><code>{f.file_path}:{f.line_number}</code></td>
+                              <td style={{ padding: 10 }}><strong>{f.issue}</strong></td>
+                              <td style={{ padding: 10 }}>{f.reason}</td>
+                              <td style={{ padding: 10, textTransform: 'uppercase' }}>{f.severity}</td>
+                              <td style={{ padding: 10 }}>{f.ml_confidence}</td>
+                              <td style={{ padding: 10 }}>{f.suggested_fix}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div style={{ marginTop: 16, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong>Close these backdoors and fix these issues?</strong>
+                      <button onClick={() => handleFixDecision(true)} className="btn btn-success">Yes, Approve Fixes</button>
+                      <button onClick={() => handleFixDecision(false)} className="btn btn-muted">No, Report Only</button>
+                      <span style={{ color: '#94a3b8', fontSize: 13 }}>Status: {activeScan.fix_status}</span>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+            {scans.length > 0 && (
+              <section className="glass-card">
+                <h2 style={{ marginTop: 0 }}>Recent Scans</h2>
+                <ul style={{ paddingLeft: 18, margin: 0 }}>
+                  {scans.slice(0, 8).map((s) => (
+                    <li key={s.id} style={{ marginBottom: 6 }}>
+                      <button onClick={() => setActiveScan(s)} style={{ background: 'none', border: 0, color: '#60a5fa', cursor: 'pointer', padding: 0 }}>
+                        {s.project_name}
+                      </button>
+                      {' '}— {s.findings_count} findings ({s.trigger_type})
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        )}
+
+        {/* TAB 3: AWS DEPLOYMENT ASSISTANT */}
+        {section === 'deploy' && (
+          <section className="glass-card">
+            <h2 style={{ marginTop: 0 }}>Describe &amp; Deploy to AWS</h2>
+            <p style={{ color: '#94a3b8', fontSize: 14, marginTop: 0 }}>
+              Describe your infrastructure in plain English (or leave blank for AI auto-design).
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <input
+                value={infraDesc}
+                onChange={(e) => setInfraDesc(e.target.value)}
+                className="input-field"
+                style={{ flex: 1, minWidth: 260 }}
+              />
+              <button onClick={generateDeployPlan} className="btn btn-primary">
+                Generate AWS Plan + Terraform
+              </button>
+              <a href="/api/deploy/cloudformation" target="_blank" rel="noreferrer" style={{ color: '#93c5fd', alignSelf: 'center', fontSize: 13 }}>
+                IAM Role CloudFormation YAML
+              </a>
+            </div>
+            {deployPlan && (
+              <div style={{ marginTop: 16, background: 'rgba(15,23,42,0.8)', padding: 16, borderRadius: 12 }}>
+                <div>
+                  <strong>Status:</strong> {deployPlan.status} | <strong>Est. Cost:</strong> ${deployPlan.estimated_monthly_usd}/mo
+                </div>
+                <ul style={{ marginTop: 8 }}>
+                  {(deployPlan.resources || []).map((r, idx) => (
+                    <li key={idx}><code>{r.type}</code> — {r.name} (${r.monthly_usd}/mo)</li>
+                  ))}
+                </ul>
+                <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+                  <button onClick={() => approveDeploy(true)} className="btn btn-success">Approve &amp; Deploy (Dry-Run)</button>
+                  <button onClick={() => approveDeploy(false)} className="btn btn-muted">Reject Plan</button>
+                </div>
               </div>
-            </>
-          )}
-        </section>
-      )}
+            )}
+          </section>
+        )}
 
-      <section style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>AWS Deployment Assistant (Optional per Project)</h2>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <input
-            value={infraDesc}
-            onChange={(e) => setInfraDesc(e.target.value)}
-            placeholder="Describe infrastructure or leave blank for AI auto-design..."
-            style={{ ...inputStyle, flex: 1, minWidth: 260 }}
-          />
-          <button onClick={generateDeployPlan} style={{ background: '#7c3aed', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
-            Generate AWS Plan + Terraform
-          </button>
-          <a href="/api/deploy/cloudformation" target="_blank" rel="noreferrer" style={{ color: '#93c5fd', alignSelf: 'center', fontSize: 13 }}>
-            IAM Role CloudFormation YAML
-          </a>
-        </div>
-        {deployPlan && (
-          <div style={{ marginTop: 14, background: '#0f172a', padding: 14, borderRadius: 8 }}>
-            <div>
-              <strong>Status:</strong> {deployPlan.status} | <strong>Est. Cost:</strong> ${deployPlan.estimated_monthly_usd}/mo
-            </div>
-            <ul style={{ marginTop: 8 }}>
-              {(deployPlan.resources || []).map((r, idx) => (
-                <li key={idx}><code>{r.type}</code> — {r.name} (${r.monthly_usd}/mo)</li>
-              ))}
-            </ul>
-            <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
-              <button onClick={() => approveDeploy(true)} style={{ background: '#16a34a', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
-                Approve &amp; Deploy (Dry-Run)
+        {/* TAB 4: LIVE WAF & MERKLE BLOCKCHAIN AUDIT */}
+        {section === 'waf_audit' && (
+          <>
+            <section className="glass-card">
+              <h2 style={{ marginTop: 0 }}>ML WAF Live Request Inspector</h2>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <input value={wafInput} onChange={(e) => setWafInput(e.target.value)} className="input-field" style={{ flex: 1 }} />
+                <button onClick={inspectWaf} className="btn btn-primary">Inspect Request</button>
+              </div>
+              {wafResult && (
+                <pre style={{ marginTop: 12, background: 'rgba(15,23,42,0.85)', padding: 14, borderRadius: 10, overflowX: 'auto' }}>
+                  {JSON.stringify(wafResult, null, 2)}
+                </pre>
+              )}
+            </section>
+
+            <section className="glass-card">
+              <h2 style={{ marginTop: 0 }}>Blockchain Audit Trail (SHA-256 + Merkle Root)</h2>
+              <button onClick={verifyAuditIntegrity} className="btn btn-info">
+                Anchor Merkle Root &amp; Verify Integrity
               </button>
-              <button onClick={() => approveDeploy(false)} style={{ background: '#475569', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
-                Reject Plan
-              </button>
-            </div>
-          </div>
+              {auditVerify && (
+                <pre style={{ marginTop: 12, background: 'rgba(15,23,42,0.85)', padding: 14, borderRadius: 10, overflowX: 'auto' }}>
+                  {JSON.stringify(auditVerify, null, 2)}
+                </pre>
+              )}
+            </section>
+          </>
         )}
-      </section>
-
-      <section style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>Blockchain Audit Trail (SHA-256 + Merkle Root)</h2>
-        <button onClick={verifyAuditIntegrity} style={{ background: '#0d9488', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
-          Anchor Merkle Root &amp; Verify Integrity
-        </button>
-        {auditVerify && (
-          <pre style={{ marginTop: 12, background: '#0f172a', padding: 12, borderRadius: 6, overflowX: 'auto' }}>
-            {JSON.stringify(auditVerify, null, 2)}
-          </pre>
-        )}
-      </section>
-
-      <section style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>ML WAF Live Inspector</h2>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <input
-            value={wafInput}
-            onChange={(e) => setWafInput(e.target.value)}
-            style={{ ...inputStyle, flex: 1 }}
-          />
-          <button onClick={inspectWaf} style={{ background: '#2563eb', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
-            Inspect Request
-          </button>
-        </div>
-        {wafResult && (
-          <pre style={{ marginTop: 12, background: '#0f172a', padding: 12, borderRadius: 6, overflowX: 'auto' }}>
-            {JSON.stringify(wafResult, null, 2)}
-          </pre>
-        )}
-      </section>
-
-      {scans.length > 0 && (
-        <section style={cardStyle}>
-          <h2 style={{ marginTop: 0 }}>Recent Scans</h2>
-          <ul style={{ paddingLeft: 18, margin: 0 }}>
-            {scans.slice(0, 8).map((s) => (
-              <li key={s.id} style={{ marginBottom: 6 }}>
-                <button onClick={() => setActiveScan(s)} style={{ background: 'none', border: 0, color: '#60a5fa', cursor: 'pointer', padding: 0 }}>
-                  {s.project_name}
-                </button>
-                {' '}— {s.findings_count} findings ({s.trigger_type})
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
+      </div>
+    </>
   );
 }
