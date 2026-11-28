@@ -223,6 +223,18 @@ class AutoMLEngine:
         (models_dir / "waf_automl_summary.json").write_text(
             json.dumps(summary, indent=2), encoding="utf-8"
         )
+        history_path = models_dir / "training_history.json"
+        try:
+            history: list[dict[str, Any]] = (
+                json.loads(history_path.read_text(encoding="utf-8"))
+                if history_path.exists()
+                else []
+            )
+        except (OSError, json.JSONDecodeError):
+            history = []
+        history = [h for h in history if h.get("source_repo") != source_repo]
+        history.insert(0, summary)
+        history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
         return summary
 
     def _run_supervised_pool(

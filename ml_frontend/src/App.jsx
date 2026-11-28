@@ -69,7 +69,8 @@ function VerticalBarChart({ candidates }) {
 export default function App() {
   const [tab, setTab] = useState('train');
   const [status, setStatus] = useState(null);
-  const [automl, setAutoml] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [selectedIdx, setSelectedIdx] = useState(0);
   const [datasetRepo, setDatasetRepo] = useState('');
   const [training, setTraining] = useState(false);
   const [trainMsg, setTrainMsg] = useState('');
@@ -78,16 +79,22 @@ export default function App() {
 
   const loadData = async () => {
     try {
-      const [sRes, aRes] = await Promise.all([
+      const [sRes, hRes] = await Promise.all([
         fetch('/api/integrations/status'),
-        fetch('/api/waf/summary'),
+        fetch('/api/waf/history'),
       ]);
       if (sRes.ok) setStatus(await sRes.json());
-      if (aRes.ok) setAutoml(await aRes.json());
+      if (hRes.ok) {
+        const hData = await hRes.json();
+        setHistory(hData.runs || []);
+        setSelectedIdx(0);
+      }
     } catch {
       // Backend not started yet
     }
   };
+
+  const automl = history[selectedIdx] || null;
 
   useEffect(() => {
     loadData();
@@ -202,6 +209,20 @@ export default function App() {
                 </div>
               )}
             </section>
+
+            {history.length > 0 && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+                {history.map((run, idx) => (
+                  <button
+                    key={run.source_repo + idx}
+                    onClick={() => setSelectedIdx(idx)}
+                    className={`nav-pill ${selectedIdx === idx ? 'active' : ''}`}
+                  >
+                    {run.source_repo} ({run.winner_model})
+                  </button>
+                ))}
+              </div>
+            )}
 
             {automl && (
               <>

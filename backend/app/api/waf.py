@@ -79,6 +79,18 @@ def get_automl_summary() -> dict[str, Any]:
     return json.loads(summary_path.read_text(encoding="utf-8"))
 
 
+@router.get("/history")
+def get_training_history() -> dict[str, Any]:
+    """Return all trained dataset repositories and their AutoML comparison results."""
+    history_path = settings.models_dir / "training_history.json"
+    if history_path.exists():
+        return {"runs": json.loads(history_path.read_text(encoding="utf-8"))}
+    summary_path = settings.models_dir / "waf_automl_summary.json"
+    if summary_path.exists():
+        return {"runs": [json.loads(summary_path.read_text(encoding="utf-8"))]}
+    return {"runs": []}
+
+
 class StreamTrainRequest(BaseModel):
     repo_full_name: str = "wiz-sec/open-cvdb"
     branch: str = "main"
