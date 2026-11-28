@@ -1,6 +1,28 @@
 from __future__ import annotations
 
+import io
 from typing import Any
+
+import joblib
+import numpy as np
+
+from backend.app.services.supabase_storage import download_bytes
+
+
+def _score_drift_with_ml(drifts: list[dict[str, Any]]) -> None:
+    raw = download_bytes("cloud_drift_model.joblib")
+    if not raw or not drifts:
+        return
+    try:
+        model = joblib.load(io.BytesIO(raw))
+        for d in drifts:
+            open_cidr = 1 if "0.0.0.0/0" in d.get("issue", "") else 0
+            iam_wild = 1 if "iam" in str(d.get("type", "")).lower() else 0
+            pred = int(model.predict(np.array([[1, open_cidr, iam_wild, 1]]))[0])
+            d["ml_drift_classification"] = "suspicious" if pred == 1 else "normal"
+            d["ml_model_used"] = type(model).__name__
+    except Exception:
+        pass
 
 
 def detect_cloud_drift(
@@ -53,4 +75,5 @@ def detect_cloud_drift(
                 }
             )
 
+    _score_drift_with_ml(drifts)
     return drifts

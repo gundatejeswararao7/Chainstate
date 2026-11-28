@@ -20,10 +20,15 @@ export default function App() {
   const [infraDesc, setInfraDesc] = useState('');
   const [deployPlan, setDeployPlan] = useState(null);
   const [deployModeTab, setDeployModeTab] = useState('terraform');
+  const [activeModelInfo, setActiveModelInfo] = useState(null);
 
   const loadData = async () => {
     try {
-      const pRes = await fetch('/api/projects');
+      const [pRes, aRes] = await Promise.all([
+        fetch('/api/projects'),
+        fetch('/api/waf/summary'),
+      ]);
+      if (aRes.ok) setActiveModelInfo(await aRes.json());
       if (pRes.ok) {
         const data = await pRes.json();
         setProjects(data.projects || []);
@@ -178,6 +183,11 @@ export default function App() {
               <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 14 }}>
                 Code Scanner · Chain Monitoring · AWS Cloud Deploy
               </p>
+              {activeModelInfo && (
+                <div style={{ marginTop: 6, fontSize: 12, color: '#4ade80', fontWeight: 600 }}>
+                  ● Connected to AutoML Studio Model: {activeModelInfo.winner_model || activeModelInfo.winner_supervised} ({activeModelInfo.source_repo} · Supabase Cloud)
+                </div>
+              )}
             </div>
           </div>
           <a

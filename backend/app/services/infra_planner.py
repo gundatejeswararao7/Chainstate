@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import io
 import json
 from typing import Any
 
 import httpx
+import joblib
+import numpy as np
 
 from backend.app.core.config import settings
+from backend.app.services.supabase_storage import download_bytes
 
 
 def _heuristic_plan(
@@ -82,6 +86,20 @@ async def generate_infra_plan(
             pass
 
     plan["terraform_hcl"] = export_plan_to_terraform(plan)
+    # Query AutoML Infra Recommender from Supabase Storage
+    raw_model = download_bytes("infra_recommender.joblib")
+    if raw_model:
+        try:
+            model = joblib.load(io.BytesIO(raw_model))
+            traffic_lvl = 3 if len(plan["resources"]) >= 5 else 2
+            has_db = int(any(r["type"] == "aws_db_instance" for r in plan["resources"]))
+            needs_ha = int(any(r["type"] == "aws_lb" for r in plan["resources"]))
+            tier = int(model.predict(np.array([[traffic_lvl, has_db, needs_ha, 2]]))[0])
+            tier_names = {0: "Single EC2", 1: "EC2 + RDS", 2: "ALB + AutoScale + RDS + WAF"}
+            plan["ml_recommended_tier"] = tier_names.get(tier, "Custom")
+            plan["ml_model_used"] = type(model).__name__
+        except Exception:
+            pass
     plan["aws_console_steps"] = [
         f"1. Open AWS Console -> VPC (Region: {region}) -> Create VPC (CIDR 10.0.0.0/16) with tag managed-by=chainstate.",
         "2. Open EC2 -> Security Groups -> Create 'chainstate-app-sg' allowing HTTPS (443) and HTTP (80).",

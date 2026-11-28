@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import io
 import json
 import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+
+from backend.app.services.supabase_storage import is_supabase_storage_configured, upload_bytes
 
 import joblib
 import numpy as np
@@ -142,6 +145,16 @@ def _eval_candidates(
     return [asdict(r) for r in results], winner_name, fitted[winner_name]
 
 
+def _save_model_cloud_or_local(model: Any, filename: str, models_dir: Path) -> None:
+    if is_supabase_storage_configured() and models_dir.name == "models":
+        buf = io.BytesIO()
+        joblib.dump(model, buf)
+        upload_bytes(filename, buf.getvalue())
+    else:
+        models_dir.mkdir(parents=True, exist_ok=True)
+        joblib.dump(model, models_dir / filename)
+
+
 def build_all_models_report(models_dir: Path, reports_dir: Path) -> dict[str, Any]:
     """Train & benchmark AWS Infra Recommender, Scanner Classifier, and Cloud Drift models alongside WAF."""
     rng = np.random.RandomState(42)
@@ -163,7 +176,7 @@ def build_all_models_report(models_dir: Path, reports_dir: Path) -> dict[str, An
         ],
         Xtr_i, Xte_i, ytr_i, yte_i,
     )
-    joblib.dump(infra_model, models_dir / "infra_recommender.joblib")
+    _save_model_cloud_or_local(infra_model, "infra_recommender.joblib", models_dir)
 
     # 2. Scanner Finding Classifier (0=False Positive, 1=Confirmed Vulnerability)
     n_scan = 600
@@ -182,7 +195,7 @@ def build_all_models_report(models_dir: Path, reports_dir: Path) -> dict[str, An
         ],
         Xtr_s, Xte_s, ytr_s, yte_s,
     )
-    joblib.dump(scan_model, models_dir / "scanner_classifier.joblib")
+    _save_model_cloud_or_local(scan_model, "scanner_classifier.joblib", models_dir)
 
     # 3. Cloud Drift Detector (0=Normal Change, 1=Suspicious Drift)
     n_drift = 600
@@ -201,7 +214,7 @@ def build_all_models_report(models_dir: Path, reports_dir: Path) -> dict[str, An
         ],
         Xtr_d, Xte_d, ytr_d, yte_d,
     )
-    joblib.dump(drift_model, models_dir / "cloud_drift_model.joblib")
+    _save_model_cloud_or_local(drift_model, "cloud_drift_model.joblib", models_dir)
 
     waf_summary_path = models_dir / "waf_automl_summary.json"
     waf_summary = (
