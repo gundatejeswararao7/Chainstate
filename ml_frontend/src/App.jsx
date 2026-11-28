@@ -310,7 +310,7 @@ export default function App() {
                           <th style={{ padding: 10 }}>F1</th>
                           <th style={{ padding: 10 }}>FPR</th>
                           <th style={{ padding: 10 }}>Score</th>
-                          <th style={{ padding: 10 }}>Verdict</th>
+                          <th style={{ padding: 10 }}>Verdict &amp; Specific Reason (Why Best / Why Rejected)</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -323,7 +323,9 @@ export default function App() {
                             <td style={{ padding: 10 }}>{r.f1}</td>
                             <td style={{ padding: 10 }}>{r.fpr}</td>
                             <td style={{ padding: 10 }}><strong>{r.final_score}</strong></td>
-                            <td style={{ padding: 10, color: r.verdict === 'Selected' ? '#4ade80' : '#cbd5e1' }}>{r.verdict}</td>
+                            <td style={{ padding: 10, color: r.verdict === 'Selected' ? '#4ade80' : '#cbd5e1' }}>
+                              <strong>{r.verdict}</strong> — {r.reason}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

@@ -33,69 +33,25 @@ REPORT_HTML_TEMPLATE = Template(
 <body>
   <h1>ChainState — AutoML Model Justification Report</h1>
   <div class="card">
-    <p><strong>Learning Mode Selected:</strong> {{ summary.learning_mode }} |
+    <p><strong>Source Repo:</strong> {{ summary.source_repo }} |
+       <strong>Chosen Learning Type:</strong> {{ summary.learning_mode | upper }} |
        <strong>Total Samples:</strong> {{ summary.dataset_rows }}
        (Attack: {{ summary.attack_rows }}, Benign: {{ summary.benign_rows }})</p>
-    <p><strong>Selected Supervised WAF Model:</strong> {{ summary.winner_supervised }} |
-       <strong>Selected Zero-Day Unsupervised Model:</strong> {{ summary.winner_unsupervised }} |
-       <strong>Selected Semi-Supervised Model:</strong> {{ summary.winner_semi_supervised }}</p>
+    <p><strong>Best Model Selected:</strong> {{ summary.winner_model }} (Score: {{ summary.winner_score }})</p>
+    <p><strong>Why {{ summary.learning_mode }} was chosen:</strong> {{ summary.learning_reason }}</p>
   </div>
 
   <div class="card">
-    <h2>Supervised Candidate Comparison (Known Attacks)</h2>
+    <h2>Candidate Model Comparison ({{ summary.learning_mode | upper }})</h2>
     <table>
       <thead>
         <tr>
           <th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th>
-          <th>F1</th><th>ROC-AUC</th><th>FPR</th><th>Latency (ms)</th><th>Score</th><th>Verdict &amp; Reason</th>
+          <th>F1</th><th>ROC-AUC</th><th>FPR</th><th>Latency (ms)</th><th>Score</th><th>Verdict &amp; Specific Reason</th>
         </tr>
       </thead>
       <tbody>
-        {% for r in summary.supervised_results %}
-        <tr class="{% if r.verdict == 'Selected' %}selected{% elif r.verdict == 'Runner-up' %}runner{% endif %}">
-          <td>{{ r.name }}</td><td>{{ r.accuracy }}</td><td>{{ r.precision }}</td>
-          <td>{{ r.recall }}</td><td>{{ r.f1 }}</td><td>{{ r.roc_auc }}</td>
-          <td>{{ r.fpr }}</td><td>{{ r.latency_ms }}</td><td>{{ r.final_score }}</td>
-          <td><strong>{{ r.verdict }}</strong> — {{ r.reason }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Unsupervised Candidate Comparison (Zero-Day Anomaly Detection)</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th>
-          <th>F1</th><th>FPR</th><th>Latency (ms)</th><th>Score</th><th>Verdict &amp; Reason</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for r in summary.unsupervised_results %}
-        <tr class="{% if r.verdict == 'Selected' %}selected{% elif r.verdict == 'Runner-up' %}runner{% endif %}">
-          <td>{{ r.name }}</td><td>{{ r.accuracy }}</td><td>{{ r.precision }}</td>
-          <td>{{ r.recall }}</td><td>{{ r.f1 }}</td><td>{{ r.fpr }}</td>
-          <td>{{ r.latency_ms }}</td><td>{{ r.final_score }}</td>
-          <td><strong>{{ r.verdict }}</strong> — {{ r.reason }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Semi-Supervised Candidate Comparison (20% Labeled + 80% Unlabeled)</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Model</th><th>Accuracy</th><th>Precision</th><th>Recall</th>
-          <th>F1</th><th>ROC-AUC</th><th>FPR</th><th>Latency (ms)</th><th>Score</th><th>Verdict &amp; Reason</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for r in summary.semi_supervised_results %}
+        {% for r in (summary.candidates or summary.supervised_results) %}
         <tr class="{% if r.verdict == 'Selected' %}selected{% elif r.verdict == 'Runner-up' %}runner{% endif %}">
           <td>{{ r.name }}</td><td>{{ r.accuracy }}</td><td>{{ r.precision }}</td>
           <td>{{ r.recall }}</td><td>{{ r.f1 }}</td><td>{{ r.roc_auc }}</td>
@@ -130,21 +86,21 @@ def _fig_to_b64(fig: plt.Figure) -> str:
 
 def generate_justification_report(summary: dict[str, Any], output_html: Path) -> Path:
     """Render HTML Model Justification Report with comparison tables and charts."""
-    sup = summary["supervised_results"]
+    sup = summary.get("candidates") or summary.get("supervised_results") or []
     names = [r["name"] for r in sup]
     scores = [r["final_score"] for r in sup]
 
     fig1, ax1 = plt.subplots(figsize=(6, 4))
     ax1.barh(names[::-1], scores[::-1], color="#2563eb")
     ax1.set_xlim(0, 1.05)
-    ax1.set_title("Supervised WAF Model Weighted Score")
+    ax1.set_title("Candidate Model Weighted Score")
     ax1.set_xlabel("Weighted Score")
     bar_b64 = _fig_to_b64(fig1)
 
-    cm = np.asarray(summary["winner_confusion_matrix"])
+    cm = np.asarray(summary.get("winner_confusion_matrix", [[0, 0], [0, 0]]))
     fig2, ax2 = plt.subplots(figsize=(4.5, 4))
     ax2.imshow(cm, cmap="Blues")
-    ax2.set_title(f"Confusion Matrix ({summary['winner_supervised']})")
+    ax2.set_title(f"Confusion Matrix ({summary.get('winner_model', summary.get('winner_supervised'))})")
     ax2.set_xticks([0, 1], labels=["Benign", "Attack"])
     ax2.set_yticks([0, 1], labels=["Benign", "Attack"])
     for i in range(2):
@@ -152,9 +108,9 @@ def generate_justification_report(summary: dict[str, Any], output_html: Path) ->
             ax2.text(j, i, str(cm[i, j]), ha="center", va="center", color="black")
     cm_b64 = _fig_to_b64(fig2)
 
-    roc = summary["winner_roc"]
+    roc = summary.get("winner_roc", {"fpr": [0.0, 1.0], "tpr": [0.0, 1.0]})
     fig3, ax3 = plt.subplots(figsize=(4.5, 4))
-    ax3.plot(roc["fpr"], roc["tpr"], label=summary["winner_supervised"], color="#16a34a")
+    ax3.plot(roc["fpr"], roc["tpr"], label=summary.get("winner_model", summary.get("winner_supervised")), color="#16a34a")
     ax3.plot([0, 1], [0, 1], "--", color="#9ca3af")
     ax3.set_title("ROC Curve (Selected Winner)")
     ax3.set_xlabel("False Positive Rate")

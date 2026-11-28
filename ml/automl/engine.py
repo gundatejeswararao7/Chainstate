@@ -490,18 +490,38 @@ class AutoMLEngine:
         runner_up_name = pool[1].name if len(pool) > 1 else None
 
         results.sort(key=lambda r: r.final_score, reverse=True)
+        winner = next(r for r in results if r.name == winner_name)
         for r in results:
             if r.name == winner_name:
                 r.verdict = "Selected"
-                r.reason = f"Highest weighted score ({r.final_score:.4f}) with recall={r.recall:.4f}, FPR={r.fpr:.4f}, latency={r.latency_ms:.3f}ms."
-            elif r.name == runner_up_name:
-                r.verdict = "Runner-up"
-                r.reason = f"Kept as fallback (score={r.final_score:.4f}); slightly behind winner."
+                r.reason = (
+                    f"Best overall security balance: Score={r.final_score:.4f}, "
+                    f"Recall={r.recall:.4f} (catches {r.recall:.1%} of attacks), "
+                    f"FPR={r.fpr:.4f} ({r.fpr:.1%} false alarms), "
+                    f"fast inference ({r.latency_ms:.4f} ms/req, trained in {r.train_time_s:.3f}s)."
+                )
             else:
-                r.verdict = "Rejected"
-                if enforce_thresholds and r.recall < self.min_recall:
-                    r.reason = f"Rejected: recall {r.recall:.4f} below minimum {self.min_recall:.2f}."
-                elif enforce_thresholds and r.fpr > self.max_fpr:
-                    r.reason = f"Rejected: FPR {r.fpr:.4f} above maximum {self.max_fpr:.2f}."
+                diffs: list[str] = []
+                if r.recall < winner.recall:
+                    diffs.append(f"lower recall ({r.recall:.4f} vs {winner.recall:.4f}, misses more attacks)")
+                if r.fpr > winner.fpr:
+                    diffs.append(f"higher FPR ({r.fpr:.4f} vs {winner.fpr:.4f}, more false alarms)")
+                if r.f1 < winner.f1:
+                    diffs.append(f"lower F1 ({r.f1:.4f} vs {winner.f1:.4f})")
+                if r.latency_ms > winner.latency_ms:
+                    diffs.append(f"slower inference ({r.latency_ms:.4f}ms vs {winner.latency_ms:.4f}ms)")
+                if r.train_time_s > winner.train_time_s and not diffs:
+                    diffs.append(f"slower training ({r.train_time_s:.3f}s vs {winner.train_time_s:.3f}s)")
+                detail = "; ".join(diffs) if diffs else f"lower weighted score ({r.final_score:.4f} vs {winner.final_score:.4f})"
+
+                if r.name == runner_up_name:
+                    r.verdict = "Runner-up"
+                    r.reason = f"Kept as fallback (Score={r.final_score:.4f}), but behind {winner.name} due to: {detail}."
                 else:
-                    r.reason = f"Rejected: lower overall score ({r.final_score:.4f})."
+                    r.verdict = "Rejected"
+                    if enforce_thresholds and r.recall < self.min_recall:
+                        r.reason = f"Rejected: recall {r.recall:.4f} is below minimum {self.min_recall:.2f}; {detail}."
+                    elif enforce_thresholds and r.fpr > self.max_fpr:
+                        r.reason = f"Rejected: FPR {r.fpr:.4f} exceeds maximum {self.max_fpr:.2f}; {detail}."
+                    else:
+                        r.reason = f"Rejected in favor of {winner.name}: {detail}."
