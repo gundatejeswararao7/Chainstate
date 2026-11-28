@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from dotenv import load_dotenv
 
 import joblib
 import numpy as np
@@ -237,7 +240,45 @@ class AutoMLEngine:
         history = [h for h in history if h.get("source_repo") != source_repo]
         history.insert(0, summary)
         history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+        self._save_to_supabase(summary)
         return summary
+
+    def _save_to_supabase(self, summary: dict[str, Any]) -> None:
+        """Persist training run metadata and candidate scores into Supabase Postgres."""
+        load_dotenv()
+        db_url = os.environ.get("DATABASE_URL", "")
+        if not db_url:
+            return
+        try:
+            import psycopg2
+
+            conn = psycopg2.connect(db_url, connect_timeout=5)
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO public.model_training_runs
+                    (source_repo, extraction_method, learning_mode, learning_reason,
+                     dataset_rows, attack_rows, benign_rows, winner_model, winner_score, candidates)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    """,
+                    (
+                        summary["source_repo"],
+                        summary["extraction_method"],
+                        summary["learning_mode"],
+                        summary["learning_reason"],
+                        summary["dataset_rows"],
+                        summary["attack_rows"],
+                        summary["benign_rows"],
+                        summary["winner_model"],
+                        summary["winner_score"],
+                        json.dumps(summary["candidates"]),
+                    ),
+                )
+            conn.close()
+            print(f"[Supabase] Saved training run for {summary['source_repo']} to public.model_training_runs")
+        except Exception as exc:
+            print(f"[Supabase] Skipped DB log ({exc})")
 
     def _run_supervised_pool(
         self,

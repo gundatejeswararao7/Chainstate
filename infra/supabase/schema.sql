@@ -82,6 +82,22 @@ create table if not exists public.audit_logs (
     created_at timestamptz not null default now()
 );
 
+-- 6. ML Model Training Runs (AutoML history)
+create table if not exists public.model_training_runs (
+    id uuid primary key default gen_random_uuid(),
+    source_repo text not null,
+    extraction_method text not null,
+    learning_mode text not null,
+    learning_reason text,
+    dataset_rows integer not null,
+    attack_rows integer not null,
+    benign_rows integer not null,
+    winner_model text not null,
+    winner_score double precision not null,
+    candidates jsonb not null default '[]'::jsonb,
+    trained_at timestamptz not null default now()
+);
+
 -- Prevent UPDATE or DELETE on audit_logs (immutable append-only)
 create or replace function public.prevent_audit_mutation()
 returns trigger language plpgsql as $$
