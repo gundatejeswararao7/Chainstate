@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+
+from backend.app.core.config import settings
+from backend.app.services.waf_engine import WAFEngine
+from ml.automl.engine import AutoMLEngine
+from ml.automl.report import generate_justification_report
+from ml.datasets.payloads_loader import build_waf_dataset
+
+router = APIRouter(prefix="/api/waf", tags=["waf"])
+waf_engine = WAFEngine(settings.models_dir / "waf_model_bundle.joblib")
+
+
+class InspectRequest(BaseModel):
+    method: str = "GET"
+    path: str = "/"
+    query: str = ""
+    body: str = ""
+
+
+class TrainRequest(BaseModel):
+    clone_if_missing: bool = True
+    max_per_category: int = 1200
+
+
+@router.post("/inspect")
+def inspect_request(req: InspectRequest) -> dict[str, Any]:
+    """Inspect an HTTP request using the trained supervised + unsupervised WAF."""
+    if not waf_engine.is_ready:
+        raise HTTPException(
+            status_code=503,
+            detail="WAF model not trained yet. Call POST /api/waf/train first.",
+        )
+    combined = f"{req.method} {req.path}?{req.query} {req.body}".strip()
+    return waf_engine.inspect(combined).to_dict()
+
+
+@router.post("/train")
+def train_waf_models(req: TrainRequest) -> dict[str, Any]:
+    """Sync PayloadsAllTheThings, run AutoML, generate justification report, and reload WAF."""
+    raw_dir = settings.data_dir / "raw" / "PayloadsAllTheThings"
+    out_csv = settings.data_dir / "processed" / "waf_dataset.csv"
+    report_html = settings.reports_dir / "waf_model_justification.html"
+
+    df = build_waf_dataset(
+        raw_dir,
+        out_csv,
+        clone_if_missing=req.clone_if_missing,
+        max_per_category=req.max_per_category,
+    )
+    summary = AutoMLEngine().train_and_select(df, settings.models_dir)
+    generate_justification_report(summary, report_html)
+    waf_engine.reload()
+    return {
+        "status": "trained",
+        "winner_supervised": summary["winner_supervised"],
+        "winner_unsupervised": summary["winner_unsupervised"],
+        "dataset_rows": summary["dataset_rows"],
+        "report_path": str(report_html),
+    }
+
+
+@router.get("/report", response_class=HTMLResponse)
+def get_justification_report() -> HTMLResponse:
+    """Serve the latest AutoML Model Justification Report."""
+    report_html = settings.reports_dir / "waf_model_justification.html"
+    if not report_html.exists():
+        raise HTTPException(status_code=404, detail="Report not generated yet.")
+    return HTMLResponse(content=report_html.read_text(encoding="utf-8"))

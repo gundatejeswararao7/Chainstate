@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import joblib
+import numpy as np
+import pandas as pd
+from lightgbm import LGBMClassifier
+from sklearn.ensemble import IsolationForest, RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+    roc_curve,
+)
+from sklearn.model_selection import train_test_split
+from sklearn.naive_bayes import ComplementNB
+from sklearn.neighbors import LocalOutlierFactor
+from sklearn.neural_network import MLPClassifier, MLPRegressor
+from sklearn.preprocessing import MaxAbsScaler
+from sklearn.svm import LinearSVC, OneClassSVM
+from xgboost import XGBClassifier
+
+from ml.automl.features import PayloadFeaturizer
+
+
+@dataclass
+class CandidateResult:
+    name: str
+    learning_type: str
+    accuracy: float
+    precision: float
+    recall: float
+    f1: float
+    roc_auc: float
+    fpr: float
+    latency_ms: float
+    train_time_s: float
+    final_score: float
+    verdict: str
+    reason: str
+
+
+def _compute_latency_score(latency_ms: float) -> float:
+    # 1.0 at <=1ms, smoothly decays toward 0 at >=50ms
+    return max(0.0, min(1.0, 1.0 - (latency_ms / 50.0)))
+
+
+def _compute_weighted_score(
+    precision: float, recall: float, f1: float, fpr: float, latency_ms: float
+) -> float:
+    lat_score = _compute_latency_score(latency_ms)
+    return (
+        0.35 * recall
+        + 0.25 * f1
+        + 0.15 * precision
+        + 0.15 * (1.0 - fpr)
+        + 0.10 * lat_score
+    )
+
+
+def _evaluate_predictions(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    y_score: np.ndarray,
+    latency_ms: float,
+) -> tuple[float, float, float, float, float, float]:
+    acc = float(accuracy_score(y_true, y_pred))
+    prec = float(precision_score(y_true, y_pred, zero_division=0))
+    rec = float(recall_score(y_true, y_pred, zero_division=0))
+    f1 = float(f1_score(y_true, y_pred, zero_division=0))
+    tn, fp, _, _ = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    fpr = float(fp / max(fp + tn, 1))
+    try:
+        auc = float(roc_auc_score(y_true, y_score))
+    except ValueError:
+        auc = 0.5
+    return acc, prec, rec, f1, auc, fpr
+
+
+def select_learning_mode(df: pd.DataFrame) -> str:
+    """Inspect dataset labels and decide supervised, unsupervised, or hybrid."""
+    if "label" not in df.columns or df["label"].isna().all():
+        return "unsupervised"
+    labeled = df["label"].dropna()
+    if len(labeled.unique()) < 2 or len(labeled) < 50:
+        return "unsupervised"
+    return "hybrid"
+
+
+class AutoMLEngine:
+    """Trains supervised & unsupervised WAF models, ranks them, and saves the winner."""
+
+    def __init__(
+        self,
+        min_recall: float = 0.80,
+        max_fpr: float = 0.10,
+        random_state: int = 42,
+    ) -> None:
+        self.min_recall = min_recall
+        self.max_fpr = max_fpr
+        self.random_state = random_state
+
+    def train_and_select(
+        self,
+        df: pd.DataFrame,
+        models_dir: Path,
+        text_col: str = "payload",
+        label_col: str = "label",
+    ) -> dict[str, Any]:
+        mode = select_learning_mode(df)
+        featurizer = PayloadFeaturizer()
+
+        X_text = df[text_col].astype(str).tolist()
+        y = df[label_col].astype(int).to_numpy()
+
+        X_train_txt, X_test_txt, y_train, y_test = train_test_split(
+            X_text, y, test_size=0.2, random_state=self.random_state, stratify=y
+        )
+
+        X_train = featurizer.fit_transform(X_train_txt)
+        X_test = featurizer.transform(X_test_txt)
+
+        scaler = MaxAbsScaler()
+        X_train_scaled = scaler.fit_transform(X_train)
+        X_test_scaled = scaler.transform(X_test)
+
+        sup_results, sup_models, sup_extras = self._run_supervised_pool(
+            X_train, X_test, X_train_scaled, X_test_scaled, y_train, y_test
+        )
+        unsup_results, unsup_models = self._run_unsupervised_pool(
+            X_train_scaled, X_test_scaled, y_train, y_test
+        )
+
+        winner_sup_name = sup_results[0].name
+        winner_unsup_name = unsup_results[0].name
+
+        models_dir.mkdir(parents=True, exist_ok=True)
+        bundle_path = models_dir / "waf_model_bundle.joblib"
+        joblib.dump(
+            {
+                "featurizer": featurizer,
+                "scaler": scaler,
+                "supervised_name": winner_sup_name,
+                "supervised_model": sup_models[winner_sup_name],
+                "unsupervised_name": winner_unsup_name,
+                "unsupervised_model": unsup_models[winner_unsup_name],
+                "learning_mode": mode,
+            },
+            bundle_path,
+        )
+
+        return {
+            "learning_mode": mode,
+            "dataset_rows": len(df),
+            "attack_rows": int((y == 1).sum()),
+            "benign_rows": int((y == 0).sum()),
+            "supervised_results": [asdict(r) for r in sup_results],
+            "unsupervised_results": [asdict(r) for r in unsup_results],
+            "winner_supervised": winner_sup_name,
+            "winner_unsupervised": winner_unsup_name,
+            "winner_confusion_matrix": sup_extras[winner_sup_name]["cm"],
+            "winner_roc": sup_extras[winner_sup_name]["roc"],
+            "bundle_path": str(bundle_path),
+        }
+
+    def _run_supervised_pool(
+        self,
+        X_train: Any,
+        X_test: Any,
+        X_train_scaled: Any,
+        X_test_scaled: Any,
+        y_train: np.ndarray,
+        y_test: np.ndarray,
+    ) -> tuple[list[CandidateResult], dict[str, Any], dict[str, Any]]:
+        candidates: list[tuple[str, Any, bool]] = [
+            ("Logistic Regression", LogisticRegression(max_iter=500, random_state=self.random_state), True),
+            ("Naive Bayes", ComplementNB(), False),
+            ("Linear SVM", LinearSVC(random_state=self.random_state, dual="auto"), True),
+            ("Random Forest", RandomForestClassifier(n_estimators=120, n_jobs=-1, random_state=self.random_state), False),
+            ("XGBoost", XGBClassifier(n_estimators=120, max_depth=6, learning_rate=0.1, eval_metric="logloss", random_state=self.random_state, n_jobs=-1), False),
+            ("LightGBM", LGBMClassifier(n_estimators=120, random_state=self.random_state, verbose=-1, n_jobs=-1), False),
+            ("MLP", MLPClassifier(hidden_layer_sizes=(64, 32), max_iter=30, early_stopping=True, random_state=self.random_state), True),
+        ]
+
+        results: list[CandidateResult] = []
+        fitted_models: dict[str, Any] = {}
+        extras: dict[str, Any] = {}
+
+        for name, model, use_scaled in candidates:
+            Xtr = X_train_scaled if use_scaled else X_train
+            Xte = X_test_scaled if use_scaled else X_test
+
+            t0 = time.perf_counter()
+            model.fit(Xtr, y_train)
+            train_time = time.perf_counter() - t0
+
+            t1 = time.perf_counter()
+            y_pred = model.predict(Xte)
+            latency_ms = ((time.perf_counter() - t1) * 1000.0) / max(Xte.shape[0], 1)
+
+            if hasattr(model, "predict_proba"):
+                y_score = model.predict_proba(Xte)[:, 1]
+            elif hasattr(model, "decision_function"):
+                raw = model.decision_function(Xte)
+                y_score = 1.0 / (1.0 + np.exp(-np.clip(raw, -20, 20)))
+            else:
+                y_score = y_pred.astype(float)
+
+            acc, prec, rec, f1, auc, fpr = _evaluate_predictions(
+                y_test, y_pred, y_score, latency_ms
+            )
+            score = _compute_weighted_score(prec, rec, f1, fpr, latency_ms)
+
+            fpr_curve, tpr_curve, _ = roc_curve(y_test, y_score)
+            cm = confusion_matrix(y_test, y_pred, labels=[0, 1]).tolist()
+
+            fitted_models[name] = model
+            extras[name] = {
+                "cm": cm,
+                "roc": {
+                    "fpr": fpr_curve[:: max(1, len(fpr_curve) // 50)].tolist(),
+                    "tpr": tpr_curve[:: max(1, len(tpr_curve) // 50)].tolist(),
+                },
+            }
+            results.append(
+                CandidateResult(
+                    name=name,
+                    learning_type="Supervised",
+                    accuracy=round(acc, 4),
+                    precision=round(prec, 4),
+                    recall=round(rec, 4),
+                    f1=round(f1, 4),
+                    roc_auc=round(auc, 4),
+                    fpr=round(fpr, 4),
+                    latency_ms=round(latency_ms, 4),
+                    train_time_s=round(train_time, 3),
+                    final_score=round(score, 4),
+                    verdict="Candidate",
+                    reason="",
+                )
+            )
+
+        self._assign_verdicts(results)
+        return results, fitted_models, extras
+
+    def _run_unsupervised_pool(
+        self,
+        X_train_scaled: Any,
+        X_test_scaled: Any,
+        y_train: np.ndarray,
+        y_test: np.ndarray,
+    ) -> tuple[list[CandidateResult], dict[str, Any]]:
+        # Fit unsupervised anomaly detectors only on benign (normal) traffic
+        benign_mask = y_train == 0
+        X_benign = X_train_scaled[benign_mask]
+        if X_benign.shape[0] > 1500:
+            X_benign = X_benign[:1500]
+        X_benign_dense = X_benign.toarray()
+        X_test_dense = X_test_scaled.toarray()
+
+        unsup_candidates: list[tuple[str, Any]] = [
+            ("Isolation Forest", IsolationForest(contamination=0.05, random_state=self.random_state, n_jobs=-1)),
+            ("One-Class SVM", OneClassSVM(nu=0.05, kernel="rbf")),
+            ("Local Outlier Factor", LocalOutlierFactor(n_neighbors=20, novelty=True, contamination=0.05)),
+            ("Autoencoder", MLPRegressor(hidden_layer_sizes=(64, 16, 64), max_iter=30, random_state=self.random_state)),
+        ]
+
+        results: list[CandidateResult] = []
+        fitted_models: dict[str, Any] = {}
+
+        for name, model in unsup_candidates:
+            t0 = time.perf_counter()
+            if name == "Autoencoder":
+                model.fit(X_benign_dense, X_benign_dense)
+                train_time = time.perf_counter() - t0
+                recon_train = np.mean((X_benign_dense - model.predict(X_benign_dense)) ** 2, axis=1)
+                threshold = float(np.percentile(recon_train, 95))
+
+                t1 = time.perf_counter()
+                recon_test = np.mean((X_test_dense - model.predict(X_test_dense)) ** 2, axis=1)
+                latency_ms = ((time.perf_counter() - t1) * 1000.0) / max(X_test_dense.shape[0], 1)
+                y_pred = (recon_test > threshold).astype(int)
+                y_score = recon_test
+            else:
+                model.fit(X_benign_dense)
+                train_time = time.perf_counter() - t0
+                t1 = time.perf_counter()
+                raw_pred = model.predict(X_test_dense)
+                latency_ms = ((time.perf_counter() - t1) * 1000.0) / max(X_test_dense.shape[0], 1)
+                # sklearn anomaly detectors return -1 for anomaly (attack), +1 for normal
+                y_pred = (raw_pred == -1).astype(int)
+                y_score = -model.decision_function(X_test_dense)
+
+            acc, prec, rec, f1, auc, fpr = _evaluate_predictions(
+                y_test, y_pred, y_score, latency_ms
+            )
+            score = _compute_weighted_score(prec, rec, f1, fpr, latency_ms)
+            fitted_models[name] = model
+            results.append(
+                CandidateResult(
+                    name=name,
+                    learning_type="Unsupervised",
+                    accuracy=round(acc, 4),
+                    precision=round(prec, 4),
+                    recall=round(rec, 4),
+                    f1=round(f1, 4),
+                    roc_auc=round(auc, 4),
+                    fpr=round(fpr, 4),
+                    latency_ms=round(latency_ms, 4),
+                    train_time_s=round(train_time, 3),
+                    final_score=round(score, 4),
+                    verdict="Candidate",
+                    reason="",
+                )
+            )
+
+        self._assign_verdicts(results, enforce_thresholds=False)
+        return results, fitted_models
+
+    def _assign_verdicts(
+        self, results: list[CandidateResult], enforce_thresholds: bool = True
+    ) -> None:
+        eligible = [
+            r
+            for r in results
+            if not enforce_thresholds
+            or (r.recall >= self.min_recall and r.fpr <= self.max_fpr)
+        ]
+        pool = eligible if eligible else results
+        pool.sort(key=lambda r: r.final_score, reverse=True)
+        winner_name = pool[0].name
+        runner_up_name = pool[1].name if len(pool) > 1 else None
+
+        results.sort(key=lambda r: r.final_score, reverse=True)
+        for r in results:
+            if r.name == winner_name:
+                r.verdict = "Selected"
+                r.reason = f"Highest weighted score ({r.final_score:.4f}) with recall={r.recall:.4f}, FPR={r.fpr:.4f}, latency={r.latency_ms:.3f}ms."
+            elif r.name == runner_up_name:
+                r.verdict = "Runner-up"
+                r.reason = f"Kept as fallback (score={r.final_score:.4f}); slightly behind winner."
+            else:
+                r.verdict = "Rejected"
+                if enforce_thresholds and r.recall < self.min_recall:
+                    r.reason = f"Rejected: recall {r.recall:.4f} below minimum {self.min_recall:.2f}."
+                elif enforce_thresholds and r.fpr > self.max_fpr:
+                    r.reason = f"Rejected: FPR {r.fpr:.4f} above maximum {self.max_fpr:.2f}."
+                else:
+                    r.reason = f"Rejected: lower overall score ({r.final_score:.4f})."

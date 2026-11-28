@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Environment & secrets
+.env
+.env.local
+*.pem
+*.key
+
+# Data & ML artifacts
+data/raw/
+data/processed/
+mlruns/
+models/
+reports/*.html
+reports/*.pdf
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# OS
+.DS_Store
+Thumbs.db
