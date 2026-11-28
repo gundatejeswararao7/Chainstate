@@ -8,13 +8,27 @@ const cardStyle = {
   marginBottom: '18px',
 };
 
+const inputStyle = {
+  padding: 10,
+  borderRadius: 6,
+  border: '1px solid #334155',
+  background: '#0f172a',
+  color: '#fff',
+};
+
 export default function App() {
   const [status, setStatus] = useState(null);
-  const [projects, setProjects] = useState([]);
+  const [scans, setScans] = useState([]);
+  const [activeScan, setActiveScan] = useState(null);
   const [wafInput, setWafInput] = useState("GET /users?id=1' OR 1=1 --");
   const [wafResult, setWafResult] = useState(null);
+
   const [repoName, setRepoName] = useState('');
+  const [branch, setBranch] = useState('main');
   const [owned, setOwned] = useState(false);
+  const [zipFile, setZipFile] = useState(null);
+  const [scanning, setScanning] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const loadData = async () => {
     try {
@@ -25,10 +39,13 @@ export default function App() {
       if (sRes.ok) setStatus(await sRes.json());
       if (pRes.ok) {
         const data = await pRes.json();
-        setProjects(data.projects || []);
+        setScans(data.scans || []);
+        if ((data.scans || []).length > 0 && !activeScan) {
+          setActiveScan(data.scans[0]);
+        }
       }
     } catch {
-      // Backend might not be running yet
+      // Backend not started yet
     }
   };
 
@@ -45,30 +62,76 @@ export default function App() {
     setWafResult(await res.json());
   };
 
-  const connectRepo = async (e) => {
+  const runGitHubScan = async (e) => {
     e.preventDefault();
-    if (!owned || !repoName.trim()) return;
-    await fetch('/api/projects/connect', {
+    setErrorMsg('');
+    if (!owned || !repoName.trim()) {
+      setErrorMsg('Enter owner/repo and confirm ownership first.');
+      return;
+    }
+    setScanning(true);
+    try {
+      const res = await fetch('/api/scans/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo_full_name: repoName.trim(), branch, ownership_confirmed: owned }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Scan failed');
+      setActiveScan(data);
+      loadData();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const runZipScan = async () => {
+    setErrorMsg('');
+    if (!owned || !zipFile) {
+      setErrorMsg('Select a ZIP file and confirm ownership first.');
+      return;
+    }
+    setScanning(true);
+    try {
+      const form = new FormData();
+      form.append('file', zipFile);
+      form.append('project_name', zipFile.name);
+      form.append('ownership_confirmed', String(owned));
+      const res = await fetch('/api/scans/upload-zip', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'ZIP scan failed');
+      setActiveScan(data);
+      loadData();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleFixDecision = async (approved) => {
+    if (!activeScan) return;
+    const res = await fetch(`/api/scans/${activeScan.id}/fix`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: repoName.split('/').pop(),
-        source_type: 'github',
-        repo_full_name: repoName.trim(),
-        ownership_confirmed: owned,
-      }),
+      body: JSON.stringify({ approved }),
     });
-    setRepoName('');
-    loadData();
+    if (res.ok) {
+      const updated = await res.json();
+      setActiveScan({ ...activeScan, fix_status: updated.fix_status });
+      loadData();
+    }
   };
 
   return (
-    <div style={{ maxWidth: 1000, margin: '0 auto', padding: 28 }}>
+    <div style={{ maxWidth: 1100, margin: '0 auto', padding: 28 }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
         <div>
           <h1 style={{ margin: 0 }}>ChainState Portal</h1>
           <p style={{ margin: '4px 0 0', color: '#94a3b8' }}>
-            AI Security Scanner, ML WAF &amp; AWS Deployment Middleware
+            Code Security Scanner, Report Generator &amp; ML WAF
           </p>
         </div>
         <a
@@ -77,28 +140,28 @@ export default function App() {
           rel="noreferrer"
           style={{ background: '#2563eb', color: '#fff', padding: '10px 16px', borderRadius: 8, textDecoration: 'none', fontWeight: 600 }}
         >
-          View AutoML Justification Report
+          AutoML Justification Report
         </a>
       </header>
 
       <section style={cardStyle}>
         <h2 style={{ marginTop: 0 }}>Integration Status</h2>
         {!status ? (
-          <p style={{ color: '#94a3b8' }}>Start FastAPI backend on port 8000 to load live status.</p>
+          <p style={{ color: '#94a3b8' }}>Start FastAPI backend on port 8000 to view live status.</p>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
             {['github', 'supabase', 'gemini', 'aws'].map((key) => (
               <div key={key} style={{ background: '#0f172a', padding: 12, borderRadius: 8, border: '1px solid #1e293b' }}>
                 <strong style={{ textTransform: 'uppercase' }}>{key}</strong>
                 <div style={{ marginTop: 6, color: status[key]?.connected ? '#4ade80' : '#facc15' }}>
-                  {status[key]?.connected ? 'Connected' : status[key]?.configured ? 'Configured (Check)' : 'Not Configured'}
+                  {status[key]?.connected ? 'Connected' : status[key]?.configured ? 'Configured' : 'Not Configured'}
                 </div>
               </div>
             ))}
             <div style={{ background: '#0f172a', padding: 12, borderRadius: 8, border: '1px solid #1e293b' }}>
               <strong>WAF MODEL</strong>
               <div style={{ marginTop: 6, color: status.waf_model_ready ? '#4ade80' : '#f87171' }}>
-                {status.waf_model_ready ? 'Ready' : 'Not Trained'}
+                {status.waf_model_ready ? 'Trained (PayloadsAllTheThings)' : 'Not Trained'}
               </div>
             </div>
           </div>
@@ -106,32 +169,94 @@ export default function App() {
       </section>
 
       <section style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>Connect GitHub Repository</h2>
-        <form onSubmit={connectRepo} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <h2 style={{ marginTop: 0 }}>Scan Code (GitHub Repo or ZIP Upload)</h2>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, fontSize: 14 }}>
+          <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
+          I confirm I own or am authorized to scan this application
+        </label>
+        <form onSubmit={runGitHubScan} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
           <input
             value={repoName}
             onChange={(e) => setRepoName(e.target.value)}
             placeholder="owner/repo (e.g. gundatejeswararao7/Chainstate)"
-            style={{ flex: 1, minWidth: 260, padding: 10, borderRadius: 6, border: '1px solid #334155', background: '#0f172a', color: '#fff' }}
+            style={{ ...inputStyle, flex: 1, minWidth: 260 }}
           />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14 }}>
-            <input type="checkbox" checked={owned} onChange={(e) => setOwned(e.target.checked)} />
-            I confirm ownership / authorization to scan
-          </label>
-          <button type="submit" style={{ background: '#16a34a', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
-            Connect
+          <input
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            placeholder="branch"
+            style={{ ...inputStyle, width: 110 }}
+          />
+          <button type="submit" disabled={scanning} style={{ background: '#16a34a', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
+            {scanning ? 'Scanning...' : 'Scan GitHub Repo'}
           </button>
         </form>
-        {projects.length > 0 && (
-          <ul style={{ marginTop: 14, paddingLeft: 18 }}>
-            {projects.map((p) => (
-              <li key={p.id}>
-                <strong>{p.name}</strong> ({p.repo_full_name || p.source_type}) — <em>{p.status}</em>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <input type="file" accept=".zip" onChange={(e) => setZipFile(e.target.files?.[0] || null)} />
+          <button onClick={runZipScan} disabled={scanning} style={{ background: '#0ea5e9', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
+            Scan Uploaded ZIP
+          </button>
+        </div>
+        {errorMsg && <p style={{ color: '#f87171', marginTop: 10 }}>{errorMsg}</p>}
       </section>
+
+      {activeScan && (
+        <section style={cardStyle}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <h2 style={{ margin: 0 }}>
+              Scan Report: {activeScan.project_name} ({activeScan.findings_count} findings)
+            </h2>
+            <a
+              href={activeScan.report_url}
+              target="_blank"
+              rel="noreferrer"
+              style={{ background: '#334155', color: '#fff', padding: '8px 14px', borderRadius: 6, textDecoration: 'none', fontSize: 14 }}
+            >
+              Open Full HTML Report
+            </a>
+          </div>
+          {activeScan.findings_count > 0 && (
+            <>
+              <div style={{ overflowX: 'auto', marginTop: 12 }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: '#0f172a', textAlign: 'left' }}>
+                      <th style={{ padding: 8 }}>File : Line</th>
+                      <th style={{ padding: 8 }}>Issue</th>
+                      <th style={{ padding: 8 }}>Why Dangerous</th>
+                      <th style={{ padding: 8 }}>Severity</th>
+                      <th style={{ padding: 8 }}>ML Conf</th>
+                      <th style={{ padding: 8 }}>Suggested Fix</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeScan.findings.map((f, i) => (
+                      <tr key={i} style={{ borderTop: '1px solid #1f2937' }}>
+                        <td style={{ padding: 8 }}><code>{f.file_path}:{f.line_number}</code></td>
+                        <td style={{ padding: 8 }}><strong>{f.issue}</strong></td>
+                        <td style={{ padding: 8 }}>{f.reason}</td>
+                        <td style={{ padding: 8, textTransform: 'uppercase' }}>{f.severity}</td>
+                        <td style={{ padding: 8 }}>{f.ml_confidence}</td>
+                        <td style={{ padding: 8 }}>{f.suggested_fix}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'center' }}>
+                <strong>Close these backdoors and fix these issues?</strong>
+                <button onClick={() => handleFixDecision(true)} style={{ background: '#16a34a', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
+                  Yes, Approve Fixes
+                </button>
+                <button onClick={() => handleFixDecision(false)} style={{ background: '#475569', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
+                  No, Report Only
+                </button>
+                <span style={{ color: '#94a3b8', fontSize: 13 }}>Status: {activeScan.fix_status}</span>
+              </div>
+            </>
+          )}
+        </section>
+      )}
 
       <section style={cardStyle}>
         <h2 style={{ marginTop: 0 }}>ML WAF Live Inspector</h2>
@@ -139,7 +264,7 @@ export default function App() {
           <input
             value={wafInput}
             onChange={(e) => setWafInput(e.target.value)}
-            style={{ flex: 1, padding: 10, borderRadius: 6, border: '1px solid #334155', background: '#0f172a', color: '#fff' }}
+            style={{ ...inputStyle, flex: 1 }}
           />
           <button onClick={inspectWaf} style={{ background: '#2563eb', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
             Inspect Request
@@ -151,6 +276,22 @@ export default function App() {
           </pre>
         )}
       </section>
+
+      {scans.length > 0 && (
+        <section style={cardStyle}>
+          <h2 style={{ marginTop: 0 }}>Recent Scans</h2>
+          <ul style={{ paddingLeft: 18, margin: 0 }}>
+            {scans.slice(0, 8).map((s) => (
+              <li key={s.id} style={{ marginBottom: 6 }}>
+                <button onClick={() => setActiveScan(s)} style={{ background: 'none', border: 0, color: '#60a5fa', cursor: 'pointer', padding: 0 }}>
+                  {s.project_name}
+                </button>
+                {' '}— {s.findings_count} findings ({s.trigger_type})
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
