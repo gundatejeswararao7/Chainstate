@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.app.api.audit_monitor import router as audit_monitor_router
 from backend.app.api.deploy import router as deploy_router
 from backend.app.api.integrations import router as integrations_router
 from backend.app.api.projects import router as projects_router
@@ -30,6 +31,7 @@ def create_app() -> FastAPI:
     app.include_router(integrations_router)
     app.include_router(projects_router)
     app.include_router(deploy_router)
+    app.include_router(audit_monitor_router)
 
     @app.get("/health")
     def health_check() -> dict[str, str]:

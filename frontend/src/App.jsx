@@ -31,6 +31,7 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState('');
   const [infraDesc, setInfraDesc] = useState('2 EC2 instances, PostgreSQL RDS, load balancer, auto scaling');
   const [deployPlan, setDeployPlan] = useState(null);
+  const [auditVerify, setAuditVerify] = useState(null);
 
   const loadData = async () => {
     try {
@@ -140,6 +141,12 @@ export default function App() {
     if (res.ok) setDeployPlan(await res.json());
   };
 
+  const verifyAuditIntegrity = async () => {
+    await fetch('/api/audit/anchor-merkle', { method: 'POST' });
+    const res = await fetch('/api/audit/verify');
+    if (res.ok) setAuditVerify(await res.json());
+  };
+
   const approveDeploy = async (approved) => {
     if (!deployPlan) return;
     const res = await fetch('/api/deploy/approve', {
@@ -148,6 +155,12 @@ export default function App() {
       body: JSON.stringify({ plan_id: deployPlan.id, approved, dry_run: true }),
     });
     if (res.ok) setDeployPlan(await res.json());
+  };
+
+  const verifyAuditIntegrity = async () => {
+    await fetch('/api/audit/anchor-merkle', { method: 'POST' });
+    const res = await fetch('/api/audit/verify');
+    if (res.ok) setAuditVerify(await res.json());
   };
 
   return (
@@ -318,6 +331,18 @@ export default function App() {
               </button>
             </div>
           </div>
+        )}
+      </section>
+
+      <section style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>Blockchain Audit Trail (SHA-256 + Merkle Root)</h2>
+        <button onClick={verifyAuditIntegrity} style={{ background: '#0d9488', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
+          Anchor Merkle Root &amp; Verify Integrity
+        </button>
+        {auditVerify && (
+          <pre style={{ marginTop: 12, background: '#0f172a', padding: 12, borderRadius: 6, overflowX: 'auto' }}>
+            {JSON.stringify(auditVerify, null, 2)}
+          </pre>
         )}
       </section>
 
