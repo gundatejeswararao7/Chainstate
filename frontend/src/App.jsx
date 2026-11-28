@@ -29,6 +29,8 @@ export default function App() {
   const [zipFile, setZipFile] = useState(null);
   const [scanning, setScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infraDesc, setInfraDesc] = useState('2 EC2 instances, PostgreSQL RDS, load balancer, auto scaling');
+  const [deployPlan, setDeployPlan] = useState(null);
 
   const loadData = async () => {
     try {
@@ -123,6 +125,29 @@ export default function App() {
       setActiveScan({ ...activeScan, fix_status: updated.fix_status });
       loadData();
     }
+  };
+
+  const generateDeployPlan = async () => {
+    const res = await fetch('/api/deploy/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project_name: activeScan?.project_name || 'ChainState App',
+        deploy_to_aws: true,
+        description: infraDesc,
+      }),
+    });
+    if (res.ok) setDeployPlan(await res.json());
+  };
+
+  const approveDeploy = async (approved) => {
+    if (!deployPlan) return;
+    const res = await fetch('/api/deploy/approve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ plan_id: deployPlan.id, approved, dry_run: true }),
+    });
+    if (res.ok) setDeployPlan(await res.json());
   };
 
   return (
@@ -257,6 +282,44 @@ export default function App() {
           )}
         </section>
       )}
+
+      <section style={cardStyle}>
+        <h2 style={{ marginTop: 0 }}>AWS Deployment Assistant (Optional per Project)</h2>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <input
+            value={infraDesc}
+            onChange={(e) => setInfraDesc(e.target.value)}
+            placeholder="Describe infrastructure or leave blank for AI auto-design..."
+            style={{ ...inputStyle, flex: 1, minWidth: 260 }}
+          />
+          <button onClick={generateDeployPlan} style={{ background: '#7c3aed', color: '#fff', border: 0, padding: '10px 16px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>
+            Generate AWS Plan + Terraform
+          </button>
+          <a href="/api/deploy/cloudformation" target="_blank" rel="noreferrer" style={{ color: '#93c5fd', alignSelf: 'center', fontSize: 13 }}>
+            IAM Role CloudFormation YAML
+          </a>
+        </div>
+        {deployPlan && (
+          <div style={{ marginTop: 14, background: '#0f172a', padding: 14, borderRadius: 8 }}>
+            <div>
+              <strong>Status:</strong> {deployPlan.status} | <strong>Est. Cost:</strong> ${deployPlan.estimated_monthly_usd}/mo
+            </div>
+            <ul style={{ marginTop: 8 }}>
+              {(deployPlan.resources || []).map((r, idx) => (
+                <li key={idx}><code>{r.type}</code> — {r.name} (${r.monthly_usd}/mo)</li>
+              ))}
+            </ul>
+            <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+              <button onClick={() => approveDeploy(true)} style={{ background: '#16a34a', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
+                Approve &amp; Deploy (Dry-Run)
+              </button>
+              <button onClick={() => approveDeploy(false)} style={{ background: '#475569', color: '#fff', border: 0, padding: '8px 14px', borderRadius: 6, cursor: 'pointer' }}>
+                Reject Plan
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
 
       <section style={cardStyle}>
         <h2 style={{ marginTop: 0 }}>ML WAF Live Inspector</h2>
