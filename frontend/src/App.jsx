@@ -5,17 +5,17 @@ export default function App() {
   const [status, setStatus] = useState(null);
   const [scans, setScans] = useState([]);
   const [activeScan, setActiveScan] = useState(null);
-  const [wafInput, setWafInput] = useState("GET /users?id=1' OR 1=1 --");
+  const [wafInput, setWafInput] = useState('');
   const [wafResult, setWafResult] = useState(null);
 
-  const [repoName, setRepoName] = useState('gundatejeswararao7/Chainstate');
+  const [repoName, setRepoName] = useState('');
   const [branch, setBranch] = useState('main');
   const [owned, setOwned] = useState(false);
   const [zipFile, setZipFile] = useState(null);
   const [scanning, setScanning] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [infraDesc, setInfraDesc] = useState('2 EC2 instances, PostgreSQL RDS, load balancer, auto scaling');
+  const [infraDesc, setInfraDesc] = useState('');
   const [deployPlan, setDeployPlan] = useState(null);
   const [auditVerify, setAuditVerify] = useState(null);
   const [automl, setAutoml] = useState(null);
@@ -60,8 +60,12 @@ export default function App() {
   const runGitHubScan = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    if (!owned || !repoName.trim()) {
-      setErrorMsg('Enter owner/repo and confirm ownership first.');
+    if (!repoName.trim()) {
+      setErrorMsg('Please enter a GitHub repository (owner/repo).');
+      return;
+    }
+    if (!owned) {
+      setErrorMsg('Please check the ownership confirmation box above.');
       return;
     }
     setScanning(true);
@@ -84,8 +88,12 @@ export default function App() {
 
   const runZipScan = async () => {
     setErrorMsg('');
-    if (!owned || !zipFile) {
-      setErrorMsg('Select a ZIP file and confirm ownership first.');
+    if (!zipFile) {
+      setErrorMsg('Please select a ZIP file.');
+      return;
+    }
+    if (!owned) {
+      setErrorMsg('Please check the ownership confirmation box above.');
       return;
     }
     setScanning(true);
@@ -440,6 +448,7 @@ export default function App() {
               <input
                 value={infraDesc}
                 onChange={(e) => setInfraDesc(e.target.value)}
+                placeholder="e.g. 2 EC2 instances, PostgreSQL RDS, load balancer (or leave blank for AI auto-design)"
                 className="input-field"
                 style={{ flex: 1, minWidth: 260 }}
               />
@@ -475,7 +484,13 @@ export default function App() {
             <section className="glass-card">
               <h2 style={{ marginTop: 0 }}>ML WAF Live Request Inspector</h2>
               <div style={{ display: 'flex', gap: 10 }}>
-                <input value={wafInput} onChange={(e) => setWafInput(e.target.value)} className="input-field" style={{ flex: 1 }} />
+                <input
+                  value={wafInput}
+                  onChange={(e) => setWafInput(e.target.value)}
+                  placeholder="Enter HTTP request or payload to inspect..."
+                  className="input-field"
+                  style={{ flex: 1 }}
+                />
                 <button onClick={inspectWaf} className="btn btn-primary">Inspect Request</button>
               </div>
               {wafResult && (
