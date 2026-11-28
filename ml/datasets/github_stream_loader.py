@@ -20,12 +20,14 @@ async def stream_github_dataset(
         headers["Authorization"] = f"Bearer {settings.github_token}"
 
     async with httpx.AsyncClient(timeout=20.0) as client:
+        print(f"[GitHub API] Connecting to https://api.github.com/repos/{repo_full_name} ...")
         tree_url = f"https://api.github.com/repos/{repo_full_name}/git/trees/{branch}"
         resp = await client.get(tree_url, params={"recursive": "1"}, headers=headers)
         if resp.status_code == 404 and branch == "main":
             tree_url = f"https://api.github.com/repos/{repo_full_name}/git/trees/master"
             resp = await client.get(tree_url, params={"recursive": "1"}, headers=headers)
         resp.raise_for_status()
+        print(f"[GitHub API] Connected! Streaming files from {repo_full_name} (no local clone)...")
         tree = resp.json().get("tree", [])
 
         target_exts = (".json", ".yaml", ".yml", ".txt", ".md", ".csv")

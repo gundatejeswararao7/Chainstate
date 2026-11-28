@@ -66,31 +66,34 @@ class WAFEngine:
         t0 = time.perf_counter()
         featurizer = self._bundle["featurizer"]
         scaler = self._bundle["scaler"]
-        sup_model = self._bundle["supervised_model"]
-        unsup_model = self._bundle["unsupervised_model"]
-        sup_name = self._bundle["supervised_name"]
-        unsup_name = self._bundle["unsupervised_name"]
+        active_name = self._bundle.get("active_model_name") or self._bundle.get("supervised_name")
+        active_model = self._bundle.get("active_model") or self._bundle.get("supervised_model")
+        mode = self._bundle.get("learning_mode", "supervised")
 
         X = featurizer.transform([payload_text])
         X_scaled = scaler.transform(X)
 
-        use_scaled = sup_name in {"Logistic Regression", "Linear SVM", "MLP"}
-        X_sup = X_scaled if use_scaled else X
+        use_scaled = active_name in {"Logistic Regression", "Linear SVM", "MLP"} or mode != "supervised"
+        X_in = X_scaled if use_scaled else X
 
-        if hasattr(sup_model, "predict_proba"):
-            prob = float(sup_model.predict_proba(X_sup)[0, 1])
-        elif hasattr(sup_model, "decision_function"):
-            raw = float(sup_model.decision_function(X_sup)[0])
-            prob = float(1.0 / (1.0 + np.exp(-np.clip(raw, -20, 20))))
+        if mode == "unsupervised":
+            X_dense = X_scaled.toarray()
+            if active_name == "Autoencoder":
+                recon = float(np.mean((X_dense - active_model.predict(X_dense)) ** 2))
+                anomaly = recon > 0.05
+                prob = min(1.0, recon * 10.0)
+            else:
+                anomaly = int(active_model.predict(X_dense)[0]) == -1
+                prob = 0.85 if anomaly else 0.1
         else:
-            prob = float(sup_model.predict(X_sup)[0])
-
-        X_dense = X_scaled.toarray()
-        if unsup_name == "Autoencoder":
-            recon = float(np.mean((X_dense - unsup_model.predict(X_dense)) ** 2))
-            anomaly = recon > 0.05
-        else:
-            anomaly = int(unsup_model.predict(X_dense)[0]) == -1
+            anomaly = False
+            if hasattr(active_model, "predict_proba"):
+                prob = float(active_model.predict_proba(X_in)[0, 1])
+            elif hasattr(active_model, "decision_function"):
+                raw = float(active_model.decision_function(X_in)[0])
+                prob = float(1.0 / (1.0 + np.exp(-np.clip(raw, -20, 20))))
+            else:
+                prob = float(active_model.predict(X_in)[0])
 
         if prob >= self.block_threshold:
             decision = "block"
@@ -104,7 +107,7 @@ class WAFEngine:
             decision=decision,
             confidence=round(prob, 4),
             anomaly_flagged=anomaly,
-            supervised_model=sup_name,
-            unsupervised_model=unsup_name,
+            supervised_model=active_name if mode == "supervised" else "N/A",
+            unsupervised_model=active_name if mode == "unsupervised" else "N/A",
             latency_ms=round(latency_ms, 3),
         )

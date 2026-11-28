@@ -1,26 +1,89 @@
 import React, { useEffect, useState } from 'react';
 
+function VerticalBarChart({ candidates }) {
+  if (!candidates || candidates.length === 0) return null;
+  const width = 760;
+  const height = 260;
+  const padLeft = 44;
+  const padBottom = 64;
+  const chartW = width - padLeft - 20;
+  const chartH = height - padBottom - 20;
+  const barW = Math.min(54, Math.floor(chartW / candidates.length) - 16);
+  const step = chartW / candidates.length;
+
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', maxWidth: 780, display: 'block', margin: '0 auto' }}>
+        {[0, 0.25, 0.5, 0.75, 1.0].map((tick) => {
+          const y = 20 + chartH * (1 - tick);
+          return (
+            <g key={tick}>
+              <line x1={padLeft} y1={y} x2={width - 16} y2={y} stroke="rgba(148,163,184,0.16)" />
+              <text x={padLeft - 8} y={y + 4} fill="#94a3b8" fontSize="11" textAnchor="end">
+                {tick.toFixed(2)}
+              </text>
+            </g>
+          );
+        })}
+
+        {candidates.map((c, idx) => {
+          const score = Math.max(0, Math.min(1, c.final_score || 0));
+          const bh = Math.max(4, score * chartH);
+          const x = padLeft + idx * step + (step - barW) / 2;
+          const y = 20 + chartH - bh;
+          const fill =
+            c.verdict === 'Selected'
+              ? '#22c55e'
+              : c.verdict === 'Runner-up'
+              ? '#3b82f6'
+              : '#64748b';
+          const shortName = c.name.length > 14 ? `${c.name.slice(0, 12)}…` : c.name;
+
+          return (
+            <g key={c.name}>
+              <rect x={x} y={y} width={barW} height={bh} rx="6" fill={fill} />
+              <text x={x + barW / 2} y={y - 6} fill="#f8fafc" fontSize="11" fontWeight="700" textAnchor="middle">
+                {score.toFixed(3)}
+              </text>
+              <text
+                x={x + barW / 2}
+                y={20 + chartH + 18}
+                fill={c.verdict === 'Selected' ? '#4ade80' : '#cbd5e1'}
+                fontSize="11"
+                fontWeight={c.verdict === 'Selected' ? '700' : '500'}
+                textAnchor="middle"
+              >
+                {shortName}
+              </text>
+              <text x={x + barW / 2} y={20 + chartH + 34} fill="#94a3b8" fontSize="10" textAnchor="middle">
+                {c.verdict === 'Selected' ? 'BEST' : c.verdict}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 export default function App() {
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState('train');
   const [status, setStatus] = useState(null);
   const [automl, setAutoml] = useState(null);
-  const [allModels, setAllModels] = useState(null);
-  const [activePool, setActivePool] = useState('supervised');
-  const [datasetRepo, setDatasetRepo] = useState('swisskyrepo/PayloadsAllTheThings');
+  const [datasetRepo, setDatasetRepo] = useState('');
   const [training, setTraining] = useState(false);
+  const [trainMsg, setTrainMsg] = useState('');
   const [wafInput, setWafInput] = useState('');
   const [wafResult, setWafResult] = useState(null);
 
   const loadData = async () => {
     try {
-      const [sRes, aRes, mRes] = await Promise.all([
+      const [sRes, aRes] = await Promise.all([
         fetch('/api/integrations/status'),
         fetch('/api/waf/summary'),
-        fetch('/api/waf/all-models'),
       ]);
       if (sRes.ok) setStatus(await sRes.json());
       if (aRes.ok) setAutoml(await aRes.json());
-      if (mRes.ok) setAllModels(await mRes.json());
     } catch {
       // Backend not started yet
     }
@@ -30,15 +93,26 @@ export default function App() {
     loadData();
   }, []);
 
-  const retrainFromRepo = async () => {
+  const retrainFromRepo = async (e) => {
+    e.preventDefault();
+    if (!datasetRepo.trim()) {
+      setTrainMsg('Enter a GitHub repository (e.g. wiz-sec/open-cvdb or swisskyrepo/PayloadsAllTheThings).');
+      return;
+    }
+    setTrainMsg('');
     setTraining(true);
     try {
-      await fetch('/api/waf/train-stream', {
+      const res = await fetch('/api/waf/train-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ repo_full_name: datasetRepo.trim() }),
       });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Training failed');
+      setTrainMsg(`Trained via ${data.learning_mode.toUpperCase()} — Best Model: ${data.winner_model} (${data.dataset_rows} rows)`);
       await loadData();
+    } catch (err) {
+      setTrainMsg(err.message);
     } finally {
       setTraining(false);
     }
@@ -54,14 +128,7 @@ export default function App() {
     setWafResult(await res.json());
   };
 
-  const modelRows =
-    !automl
-      ? []
-      : activePool === 'supervised'
-      ? automl.supervised_results
-      : activePool === 'unsupervised'
-      ? automl.unsupervised_results
-      : automl.semi_supervised_results || [];
+  const candidates = automl?.candidates || automl?.supervised_results || [];
 
   return (
     <>
@@ -69,7 +136,7 @@ export default function App() {
       <div className="bg-grid" />
       <div className="container">
         <header className="hero-wrap">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
             <div className="cube-stage" aria-hidden="true">
               <div className="cube-3d">
                 <div className="cube-face face-front" />
@@ -83,146 +150,126 @@ export default function App() {
             <div>
               <h1 style={{ margin: 0, fontSize: 28, fontWeight: 800 }}>ChainState ML Studio</h1>
               <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 14 }}>
-                Overview · GitHub Dataset Training · AutoML Graphs · Live WAF
+                GitHub Stream Training · AutoML Model Selection · Live WAF
               </p>
             </div>
           </div>
           <a href="/api/waf/all-models-report" target="_blank" rel="noreferrer" className="btn btn-primary" style={{ textDecoration: 'none' }}>
-            All Models Output Report (HTML)
+            Download Full HTML Report
           </a>
         </header>
 
         <nav className="nav-pills">
-          <button onClick={() => setTab('overview')} className={`nav-pill ${tab === 'overview' ? 'active' : ''}`}>
-            1. Overview &amp; AI Models
+          <button onClick={() => setTab('train')} className={`nav-pill ${tab === 'train' ? 'active' : ''}`}>
+            1. Dataset Source &amp; Model Comparison
           </button>
           <button onClick={() => setTab('waf')} className={`nav-pill ${tab === 'waf' ? 'active' : ''}`}>
             2. Live WAF Inspector
           </button>
         </nav>
 
-        {tab === 'overview' && (
+        {tab === 'train' && (
           <>
             <section className="glass-card">
-              <h2 style={{ marginTop: 0 }}>Connected Services</h2>
-              {!status ? (
-                <p style={{ color: '#94a3b8' }}>Start FastAPI backend on port 8000 to view live status.</p>
-              ) : (
-                <div className="status-grid">
-                  {['github', 'supabase', 'gemini', 'aws'].map((key) => (
-                    <div key={key} className="status-tile">
-                      <strong style={{ textTransform: 'uppercase', fontSize: 12, color: '#94a3b8' }}>{key}</strong>
-                      <div style={{ marginTop: 6, fontSize: 15, fontWeight: 700, color: status[key]?.connected ? '#4ade80' : '#facc15' }}>
-                        {status[key]?.connected ? '● Connected' : status[key]?.configured ? '● Configured' : '○ Not Configured'}
+              <h2 style={{ marginTop: 0 }}>Connect GitHub Dataset Repo (Zero-Clone Stream)</h2>
+              <p style={{ color: '#94a3b8', fontSize: 14, marginTop: 0 }}>
+                Streams dataset files directly through GitHub REST API using your configured <code>GITHUB_TOKEN</code>, analyzes the dataset, picks the single best learning type, and trains all candidate models.
+              </p>
+              <form onSubmit={retrainFromRepo} style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <input
+                  value={datasetRepo}
+                  onChange={(e) => setDatasetRepo(e.target.value)}
+                  placeholder="Enter owner/repo (e.g. wiz-sec/open-cvdb or swisskyrepo/PayloadsAllTheThings)"
+                  className="input-field"
+                  style={{ flex: 1, minWidth: 280 }}
+                />
+                <button type="submit" disabled={training} className="btn btn-primary">
+                  {training ? 'Streaming & Training...' : 'Stream & Train Best Model'}
+                </button>
+              </form>
+              {trainMsg && <p style={{ marginTop: 10, color: '#4ade80', fontWeight: 600 }}>{trainMsg}</p>}
+
+              {status && (
+                <div className="status-grid" style={{ marginTop: 16 }}>
+                  {['github', 'supabase', 'gemini', 'aws'].map((k) => (
+                    <div key={k} className="status-tile">
+                      <span style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase' }}>{k}</span>
+                      <div style={{ marginTop: 4, fontWeight: 700, color: status[k]?.connected ? '#4ade80' : '#facc15' }}>
+                        {status[k]?.connected ? '● Connected' : '○ Check Config'}
                       </div>
                     </div>
                   ))}
-                  <div className="status-tile">
-                    <strong style={{ fontSize: 12, color: '#94a3b8' }}>WAF MODEL</strong>
-                    <div style={{ marginTop: 6, fontSize: 15, fontWeight: 700, color: status.waf_model_ready ? '#4ade80' : '#f87171' }}>
-                      {status.waf_model_ready ? '● Trained & Ready' : '○ Not Trained'}
-                    </div>
-                  </div>
                 </div>
               )}
             </section>
 
-            <section className="glass-card">
-              <h2 style={{ marginTop: 0 }}>Train Models from GitHub Dataset Repo</h2>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-                <input
-                  value={datasetRepo}
-                  onChange={(e) => setDatasetRepo(e.target.value)}
-                  placeholder="owner/dataset-repo"
-                  className="input-field"
-                  style={{ flex: 1, minWidth: 240 }}
-                />
-                <button onClick={retrainFromRepo} disabled={training} className="btn btn-primary">
-                  {training ? 'Training All 14 Models...' : 'Sync Repo & Train Models'}
-                </button>
-              </div>
-
-              {automl && (
-                <>
-                  <div style={{ background: 'rgba(22,163,74,0.12)', border: '1px solid rgba(34,197,94,0.35)', padding: 16, borderRadius: 12, marginBottom: 16 }}>
-                    <div style={{ fontSize: 12, color: '#4ade80', fontWeight: 700 }}>RECOMMENDED BEST MODEL</div>
-                    <div style={{ fontSize: 18, fontWeight: 800, marginTop: 4 }}>
-                      Supervised → {automl.winner_supervised} + Unsupervised → {automl.winner_unsupervised} (Zero-Day)
+            {automl && (
+              <>
+                <section className="glass-card">
+                  <h2 style={{ marginTop: 0 }}>Data Lineage &amp; AutoML Decision</h2>
+                  <div className="status-grid">
+                    <div className="status-tile">
+                      <span style={{ fontSize: 11, color: '#94a3b8' }}>SOURCE REPOSITORY</span>
+                      <div style={{ marginTop: 6, fontWeight: 700 }}>{automl.source_repo || 'swisskyrepo/PayloadsAllTheThings'}</div>
                     </div>
-                    <p style={{ margin: '6px 0 0', fontSize: 13, color: '#cbd5e1' }}>
-                      Trained on {automl.dataset_rows} rows ({automl.attack_rows} attack / {automl.benign_rows} benign).{' '}
-                      {automl.winner_supervised} achieved {automl.supervised_results?.[0]?.recall} Recall and {automl.supervised_results?.[0]?.fpr} FPR.
-                    </p>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-                    {[
-                      { key: 'supervised', label: `Supervised (${automl.winner_supervised})` },
-                      { key: 'unsupervised', label: `Unsupervised (${automl.winner_unsupervised})` },
-                      { key: 'semi_supervised', label: `Semi-Supervised (${automl.winner_semi_supervised})` },
-                    ].map((p) => (
-                      <button
-                        key={p.key}
-                        onClick={() => setActivePool(p.key)}
-                        className={`nav-pill ${activePool === p.key ? 'active' : ''}`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div style={{ background: 'rgba(15,23,42,0.75)', padding: 16, borderRadius: 12 }}>
-                    {modelRows.map((r) => (
-                      <div key={r.name} style={{ marginBottom: 11 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
-                          <span><strong>{r.name}</strong> {r.verdict === 'Selected' ? '⭐ BEST' : `(${r.verdict})`}</span>
-                          <span>Score: {r.final_score} | Recall: {r.recall} | FPR: {r.fpr}</span>
-                        </div>
-                        <div className="bar-track">
-                          <div
-                            className="bar-fill"
-                            style={{
-                              width: `${Math.round((r.final_score || 0) * 100)}%`,
-                              background: r.verdict === 'Selected' ? '#22c55e' : r.verdict === 'Runner-up' ? '#3b82f6' : '#64748b',
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-            </section>
-
-            {allModels && (
-              <section className="glass-card">
-                <h2 style={{ marginTop: 0 }}>All ChainState ML Modules (WAF, AWS Infra, Scanner, Cloud Drift)</h2>
-                {(allModels.sections || []).map((sec) => (
-                  <div key={sec.id} style={{ background: 'rgba(15,23,42,0.75)', padding: 16, borderRadius: 12, marginBottom: 14 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 10 }}>
-                      <strong>{sec.title}</strong>
-                      <span style={{ color: '#4ade80', fontWeight: 700 }}>Best: {sec.winner}</span>
+                    <div className="status-tile">
+                      <span style={{ fontSize: 11, color: '#94a3b8' }}>EXTRACTION API</span>
+                      <div style={{ marginTop: 6, fontWeight: 700 }}>{automl.extraction_method || 'GitHub REST API (GITHUB_TOKEN)'}</div>
                     </div>
-                    {sec.results.map((r) => (
-                      <div key={r.name} style={{ marginBottom: 8 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
-                          <span>{r.name} ({r.learning_type}) {r.verdict === 'Selected' ? '⭐' : ''}</span>
-                          <span>Score: {r.final_score} | Acc: {r.accuracy} | F1: {r.f1}</span>
-                        </div>
-                        <div className="bar-track">
-                          <div
-                            className="bar-fill"
-                            style={{
-                              width: `${Math.round((r.final_score || 0) * 100)}%`,
-                              background: r.verdict === 'Selected' ? '#22c55e' : r.verdict === 'Runner-up' ? '#3b82f6' : '#64748b',
-                            }}
-                          />
-                        </div>
+                    <div className="status-tile">
+                      <span style={{ fontSize: 11, color: '#94a3b8' }}>CHOSEN LEARNING TYPE</span>
+                      <div style={{ marginTop: 6, fontWeight: 700, color: '#60a5fa', textTransform: 'uppercase' }}>
+                        {automl.learning_mode}
                       </div>
-                    ))}
+                    </div>
+                    <div className="status-tile">
+                      <span style={{ fontSize: 11, color: '#94a3b8' }}>BEST MODEL SELECTED</span>
+                      <div style={{ marginTop: 6, fontWeight: 700, color: '#4ade80' }}>
+                        ⭐ {automl.winner_model || automl.winner_supervised}
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </section>
+                  <p style={{ margin: '14px 0 0', fontSize: 13, color: '#cbd5e1' }}>
+                    <strong>Why {automl.learning_mode} was chosen:</strong> {automl.learning_reason || `${automl.dataset_rows} labeled samples (${automl.attack_rows} attack / ${automl.benign_rows} benign).`}
+                  </p>
+                </section>
+
+                <section className="glass-card">
+                  <h2 style={{ marginTop: 0 }}>Model Comparison Graph ({automl.learning_mode?.toUpperCase()})</h2>
+                  <VerticalBarChart candidates={candidates} />
+
+                  <div style={{ overflowX: 'auto', marginTop: 18 }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'rgba(15,23,42,0.85)', textAlign: 'left' }}>
+                          <th style={{ padding: 10 }}>Model</th>
+                          <th style={{ padding: 10 }}>Accuracy</th>
+                          <th style={{ padding: 10 }}>Precision</th>
+                          <th style={{ padding: 10 }}>Recall</th>
+                          <th style={{ padding: 10 }}>F1</th>
+                          <th style={{ padding: 10 }}>FPR</th>
+                          <th style={{ padding: 10 }}>Score</th>
+                          <th style={{ padding: 10 }}>Verdict</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {candidates.map((r) => (
+                          <tr key={r.name} style={{ borderTop: '1px solid rgba(148,163,184,0.12)', background: r.verdict === 'Selected' ? 'rgba(34,197,94,0.10)' : 'transparent' }}>
+                            <td style={{ padding: 10 }}><strong>{r.name}</strong></td>
+                            <td style={{ padding: 10 }}>{r.accuracy}</td>
+                            <td style={{ padding: 10 }}>{r.precision}</td>
+                            <td style={{ padding: 10 }}>{r.recall}</td>
+                            <td style={{ padding: 10 }}>{r.f1}</td>
+                            <td style={{ padding: 10 }}>{r.fpr}</td>
+                            <td style={{ padding: 10 }}><strong>{r.final_score}</strong></td>
+                            <td style={{ padding: 10, color: r.verdict === 'Selected' ? '#4ade80' : '#cbd5e1' }}>{r.verdict}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </>
             )}
           </>
         )}
@@ -241,7 +288,7 @@ export default function App() {
               <button onClick={inspectWaf} className="btn btn-primary">Inspect Request</button>
             </div>
             {wafResult && (
-              <pre style={{ marginTop: 12, background: 'rgba(15,23,42,0.85)', padding: 14, borderRadius: 10, overflowX: 'auto' }}>
+              <pre style={{ marginTop: 14, background: 'rgba(15,23,42,0.85)', padding: 14, borderRadius: 10, overflowX: 'auto' }}>
                 {JSON.stringify(wafResult, null, 2)}
               </pre>
             )}

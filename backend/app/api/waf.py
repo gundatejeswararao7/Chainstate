@@ -92,16 +92,21 @@ async def train_from_github_stream(req: StreamTrainRequest) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to stream {req.repo_full_name}: {exc}") from exc
 
-    summary = AutoMLEngine().train_and_select(df, settings.models_dir)
+    summary = AutoMLEngine().train_and_select(
+        df,
+        settings.models_dir,
+        source_repo=req.repo_full_name,
+        extraction_method="GitHub REST API Streaming (GITHUB_TOKEN)",
+    )
     generate_justification_report(summary, settings.reports_dir / "waf_model_justification.html")
     build_all_models_report(settings.models_dir, settings.reports_dir)
     waf_engine.reload()
     return {
         "status": "trained_from_stream",
         "repo": req.repo_full_name,
+        "learning_mode": summary["learning_mode"],
+        "winner_model": summary["winner_model"],
         "dataset_rows": summary["dataset_rows"],
-        "winner_supervised": summary["winner_supervised"],
-        "winner_unsupervised": summary["winner_unsupervised"],
     }
 
 

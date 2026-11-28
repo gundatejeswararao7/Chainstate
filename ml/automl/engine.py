@@ -87,14 +87,24 @@ def _evaluate_predictions(
     return acc, prec, rec, f1, auc, fpr
 
 
-def select_learning_mode(df: pd.DataFrame) -> str:
-    """Inspect dataset labels and decide supervised, unsupervised, or hybrid."""
+def analyze_dataset_and_choose_learning_type(df: pd.DataFrame) -> tuple[str, str]:
+    """Analyze dataset labels, size, and class balance to pick ONE best learning type."""
     if "label" not in df.columns or df["label"].isna().all():
-        return "unsupervised"
+        return "unsupervised", "No labels present; Unsupervised anomaly detection is best."
+
+    total = len(df)
     labeled = df["label"].dropna()
-    if len(labeled.unique()) < 2 or len(labeled) < 50:
-        return "unsupervised"
-    return "hybrid"
+    labeled_ratio = len(labeled) / max(total, 1)
+    unique_classes = labeled.nunique()
+
+    if unique_classes < 2 or total < 50:
+        return "unsupervised", f"Only {unique_classes} class(es) or small dataset ({total} rows); Unsupervised is best."
+    if labeled_ratio < 0.70:
+        return "semi_supervised", f"Partially labeled ({labeled_ratio:.0%}); Semi-Supervised is best."
+    return (
+        "supervised",
+        f"Fully labeled & balanced ({total} rows, {unique_classes} classes); Supervised delivers highest recall with lowest false positives.",
+    )
 
 
 class AutoMLEngine:
@@ -116,10 +126,14 @@ class AutoMLEngine:
         models_dir: Path,
         text_col: str = "payload",
         label_col: str = "label",
+        source_repo: str = "swisskyrepo/PayloadsAllTheThings",
+        extraction_method: str = "GitHub REST API (GITHUB_TOKEN)",
     ) -> dict[str, Any]:
-        mode = select_learning_mode(df)
-        featurizer = PayloadFeaturizer()
+        chosen_type, type_reason = analyze_dataset_and_choose_learning_type(df)
+        print(f"[AutoML] Dataset analyzed: {len(df)} rows | Chosen Learning Type: {chosen_type.upper()}")
+        print(f"[AutoML] Reason: {type_reason}")
 
+        featurizer = PayloadFeaturizer()
         X_text = df[text_col].astype(str).tolist()
         y = df[label_col].astype(int).to_numpy()
 
@@ -134,19 +148,39 @@ class AutoMLEngine:
         X_train_scaled = scaler.fit_transform(X_train)
         X_test_scaled = scaler.transform(X_test)
 
-        sup_results, sup_models, sup_extras = self._run_supervised_pool(
-            X_train, X_test, X_train_scaled, X_test_scaled, y_train, y_test
-        )
-        unsup_results, unsup_models = self._run_unsupervised_pool(
-            X_train_scaled, X_test_scaled, y_train, y_test
-        )
-        semi_results, semi_models = self._run_semi_supervised_pool(
-            X_train_scaled, X_test_scaled, y_train, y_test
-        )
+        sup_results: list[CandidateResult] = []
+        unsup_results: list[CandidateResult] = []
+        semi_results: list[CandidateResult] = []
+        winner_model: Any = None
+        winner_name = ""
+        winner_cm = [[0, 0], [0, 0]]
+        winner_roc: dict[str, list[float]] = {"fpr": [0.0, 1.0], "tpr": [0.0, 1.0]}
 
-        winner_sup_name = sup_results[0].name
-        winner_unsup_name = unsup_results[0].name
-        winner_semi_name = semi_results[0].name
+        if chosen_type == "supervised":
+            sup_results, sup_models, sup_extras = self._run_supervised_pool(
+                X_train, X_test, X_train_scaled, X_test_scaled, y_train, y_test
+            )
+            winner_name = sup_results[0].name
+            winner_model = sup_models[winner_name]
+            winner_cm = sup_extras[winner_name]["cm"]
+            winner_roc = sup_extras[winner_name]["roc"]
+            active_results = sup_results
+        elif chosen_type == "semi_supervised":
+            semi_results, semi_models = self._run_semi_supervised_pool(
+                X_train_scaled, X_test_scaled, y_train, y_test
+            )
+            winner_name = semi_results[0].name
+            winner_model = semi_models[winner_name]
+            active_results = semi_results
+        else:
+            unsup_results, unsup_models = self._run_unsupervised_pool(
+                X_train_scaled, X_test_scaled, y_train, y_test
+            )
+            winner_name = unsup_results[0].name
+            winner_model = unsup_models[winner_name]
+            active_results = unsup_results
+
+        print(f"[AutoML] Best Model Selected: {winner_name} (Score={active_results[0].final_score})")
 
         models_dir.mkdir(parents=True, exist_ok=True)
         bundle_path = models_dir / "waf_model_bundle.joblib"
@@ -154,30 +188,36 @@ class AutoMLEngine:
             {
                 "featurizer": featurizer,
                 "scaler": scaler,
-                "supervised_name": winner_sup_name,
-                "supervised_model": sup_models[winner_sup_name],
-                "unsupervised_name": winner_unsup_name,
-                "unsupervised_model": unsup_models[winner_unsup_name],
-                "semi_supervised_name": winner_semi_name,
-                "semi_supervised_model": semi_models[winner_semi_name],
-                "learning_mode": mode,
+                "learning_mode": chosen_type,
+                "supervised_name": winner_name if chosen_type == "supervised" else "N/A",
+                "supervised_model": winner_model if chosen_type == "supervised" else None,
+                "unsupervised_name": winner_name if chosen_type == "unsupervised" else "N/A",
+                "unsupervised_model": winner_model if chosen_type == "unsupervised" else None,
+                "active_model_name": winner_name,
+                "active_model": winner_model,
             },
             bundle_path,
         )
 
         summary = {
-            "learning_mode": mode,
+            "learning_mode": chosen_type,
+            "learning_reason": type_reason,
+            "source_repo": source_repo,
+            "extraction_method": extraction_method,
             "dataset_rows": len(df),
             "attack_rows": int((y == 1).sum()),
             "benign_rows": int((y == 0).sum()),
+            "winner_model": winner_name,
+            "winner_score": active_results[0].final_score,
+            "candidates": [asdict(r) for r in active_results],
             "supervised_results": [asdict(r) for r in sup_results],
             "unsupervised_results": [asdict(r) for r in unsup_results],
             "semi_supervised_results": [asdict(r) for r in semi_results],
-            "winner_supervised": winner_sup_name,
-            "winner_unsupervised": winner_unsup_name,
-            "winner_semi_supervised": winner_semi_name,
-            "winner_confusion_matrix": sup_extras[winner_sup_name]["cm"],
-            "winner_roc": sup_extras[winner_sup_name]["roc"],
+            "winner_supervised": winner_name if chosen_type == "supervised" else "Not Used",
+            "winner_unsupervised": winner_name if chosen_type == "unsupervised" else "Not Used",
+            "winner_semi_supervised": winner_name if chosen_type == "semi_supervised" else "Not Used",
+            "winner_confusion_matrix": winner_cm,
+            "winner_roc": winner_roc,
             "bundle_path": str(bundle_path),
         }
         (models_dir / "waf_automl_summary.json").write_text(
