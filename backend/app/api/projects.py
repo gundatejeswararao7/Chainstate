@@ -10,7 +10,6 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, Request, Uploa
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from backend.app.api.waf import waf_engine
 from backend.app.core.config import settings
 from backend.app.services.dataset_sync import verify_github_signature
 from backend.app.services.repo_scanner import (
@@ -137,7 +136,7 @@ def list_projects() -> dict[str, Any]:
 @router.post("/scans/quick")
 def quick_code_scan(req: QuickScanRequest) -> dict[str, Any]:
     """Run static weakness & secret scan on a submitted code snippet and generate report."""
-    findings = [f.to_dict() for f in scan_code_text(req.file_path, req.code, waf=waf_engine)]
+    findings = [f.to_dict() for f in scan_code_text(req.file_path, req.code)]
     return _persist_scan(req.project_name, "manual", findings, project_id=req.project_id)
 
 
@@ -151,7 +150,7 @@ async def scan_uploaded_zip(
     if not ownership_confirmed:
         raise HTTPException(status_code=400, detail="Ownership confirmation is required.")
     raw = await file.read()
-    findings = [f.to_dict() for f in scan_zip_bytes(raw, waf=waf_engine)]
+    findings = [f.to_dict() for f in scan_zip_bytes(raw)]
     return _persist_scan(project_name, "zip_upload", findings)
 
 
@@ -163,7 +162,7 @@ def scan_github_repository(req: GitHubScanRequest) -> dict[str, Any]:
     try:
         findings = [
             f.to_dict()
-            for f in scan_github_repo(req.repo_full_name, branch=req.branch, waf=waf_engine)
+            for f in scan_github_repo(req.repo_full_name, branch=req.branch)
         ]
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to clone/scan repo: {exc}") from exc
@@ -270,7 +269,7 @@ async def github_repo_webhook(
                 params = {"ref": commit_sha} if commit_sha else {}
                 resp = await client.get(url, headers=headers, params=params)
                 if resp.status_code == 200:
-                    for f in scan_code_text(file_path, resp.text, waf=waf_engine):
+                    for f in scan_code_text(file_path, resp.text):
                         findings.append(f.to_dict())
 
     scan_record = _persist_scan(

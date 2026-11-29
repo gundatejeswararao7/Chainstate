@@ -22,7 +22,6 @@ class Settings(BaseSettings):
     # GitHub & Dataset Sync
     github_token: str = ""
     github_webhook_secret: str = ""
-    payloads_repo: str = "swisskyrepo/PayloadsAllTheThings"
 
     # Paths
     data_dir: Path = BASE_DIR / "data"

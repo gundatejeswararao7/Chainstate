@@ -11,8 +11,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from backend.app.services.waf_engine import WAFEngine
-
 SCAN_EXTENSIONS = {
     ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".php", ".rb", ".env", ".yml", ".yaml", ".json"
 }
@@ -124,19 +122,9 @@ class CodeFinding:
         return asdict(self)
 
 
-def _score_with_waf(waf: WAFEngine | None, line: str) -> float:
-    if waf is None or not waf.is_ready:
-        return 0.85
-    try:
-        return max(0.5, waf.inspect(line).confidence)
-    except Exception:
-        return 0.85
-
-
 def scan_code_text(
     file_path: str,
     content: str,
-    waf: WAFEngine | None = None,
 ) -> list[CodeFinding]:
     """Scan source code text line-by-line for security weaknesses, secrets, and backdoors."""
     findings: list[CodeFinding] = []
@@ -152,7 +140,7 @@ def scan_code_text(
                         reason=reason,
                         suggested_fix=fix,
                         reference=ref,
-                        ml_confidence=round(_score_with_waf(waf, line), 4),
+                        ml_confidence=0.85,
                     )
                 )
     return findings
@@ -212,7 +200,7 @@ def scan_dependencies(file_path: str, content: str) -> list[CodeFinding]:
     return findings
 
 
-def scan_directory(root_dir: Path, waf: WAFEngine | None = None) -> list[CodeFinding]:
+def scan_directory(root_dir: Path) -> list[CodeFinding]:
     """Recursively scan a directory of source files and dependency manifests."""
     all_findings: list[CodeFinding] = []
     for path in root_dir.rglob("*"):
@@ -226,22 +214,22 @@ def scan_directory(root_dir: Path, waf: WAFEngine | None = None) -> list[CodeFin
             all_findings.extend(scan_dependencies(rel, text))
         elif path.suffix.lower() in SCAN_EXTENSIONS and path.stat().st_size <= 512_000:
             text = path.read_text(encoding="utf-8", errors="ignore")
-            all_findings.extend(scan_code_text(rel, text, waf=waf))
+            all_findings.extend(scan_code_text(rel, text))
     return all_findings
 
 
-def scan_zip_bytes(zip_bytes: bytes, waf: WAFEngine | None = None) -> list[CodeFinding]:
+def scan_zip_bytes(zip_bytes: bytes) -> list[CodeFinding]:
     """Extract ZIP into an isolated temp directory, scan it, and clean up immediately."""
     tmp_dir = Path(tempfile.mkdtemp(prefix="chainstate_zip_"))
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
             zf.extractall(tmp_dir)
-        return scan_directory(tmp_dir, waf=waf)
+        return scan_directory(tmp_dir)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def scan_github_repo(repo_full_name: str, branch: str = "main", waf: WAFEngine | None = None) -> list[CodeFinding]:
+def scan_github_repo(repo_full_name: str, branch: str = "main") -> list[CodeFinding]:
     """Shallow-clone a GitHub repository into a temp directory, scan it, and delete it."""
     tmp_dir = Path(tempfile.mkdtemp(prefix="chainstate_gh_"))
     try:
@@ -252,6 +240,6 @@ def scan_github_repo(repo_full_name: str, branch: str = "main", waf: WAFEngine |
             capture_output=True,
             text=True,
         )
-        return scan_directory(tmp_dir, waf=waf)
+        return scan_directory(tmp_dir)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

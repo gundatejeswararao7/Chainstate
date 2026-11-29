@@ -46,4 +46,4 @@ def test_quick_scan_and_integrations_status(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr("backend.app.core.config.settings.supabase_url", "")
     monkeypatch.setattr("backend.app.core.config.settings.gemini_api_key", "")
     status = asyncio.run(get_all_integrations_status())
-    assert set(status.keys()) == {"github", "supabase", "gemini", "aws", "waf_model_ready"}
+    assert set(status.keys()) == {"github", "supabase", "gemini", "aws"}
